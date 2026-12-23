@@ -1,7 +1,7 @@
 # Shared settings for every Python service: same image, same env, different command.
 x-app: &app
   image: tomato-app
-  build: .
+  build: { context: ., target: app }
   restart: unless-stopped
   environment: &env
     DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD}@postgres:5432/tomato

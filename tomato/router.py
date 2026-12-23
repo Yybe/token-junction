@@ -8,7 +8,9 @@ from .config import MODELS
 from .db import redis
 from .providers import ProviderError
 
-TRIES_PER_MODEL = 2
+# One retry per model. A stalled call usually works at once when sent again (we see this with Gemini),
+# so the first try gives up early. The second is patient, for answers that really take long.
+PATIENCE_S = (8, 20)
 BACKOFF_S = 0.2
 DEFAULT_COOLDOWN_S = 10
 SMALL_ANSWER = 200  # below this many tokens, a model that thinks first may have none left for the answer
@@ -37,7 +39,7 @@ async def remember_latency(model, ms):
 
 
 async def call(models, send, team_id, chaos_provider, attempts):
-    """Runs send(model) on each model until one succeeds. Returns (model, result).
+    """Runs send(model, patience in seconds) on each model until one succeeds. Returns (model, result).
 
     attempts is a list we append to, so the trace shows everything that was tried.
     """
@@ -65,7 +67,7 @@ async def call(models, send, team_id, chaos_provider, attempts):
                     skipped.append(model)
                     continue
 
-            for n in range(TRIES_PER_MODEL):
+            for patience in PATIENCE_S:
                 # Simulated failures reach no provider, so they use no quota. Real retries do.
                 if not chaos and not await limits.take_model_quota(model):
                     attempts.append({"model": model.name, "provider": model.provider, "skipped": "free quota used"})
@@ -74,7 +76,7 @@ async def call(models, send, team_id, chaos_provider, attempts):
                 try:
                     if chaos:
                         raise ProviderError(503, "chaos: simulated outage")
-                    result = await send(model)
+                    result = await send(model, patience)
                 except ProviderError as error:
                     last_error = error
                     attempts.append({"model": model.name, "provider": model.provider, "status": error.status,
@@ -87,13 +89,11 @@ async def call(models, send, team_id, chaos_provider, attempts):
                     if error.our_request_is_bad:
                         break  # retrying is pointless, but another provider may accept it
                     await breaker.record_failure(scope)
-                    # A timeout already cost the caller 15 s, so it is not worth a second try here.
-                    if n + 1 < TRIES_PER_MODEL and error.status != 504:
+                    if patience != PATIENCE_S[-1]:
                         # Random jitter so that many clients do not retry at the same instant.
-                        await asyncio.sleep(BACKOFF_S * 2 ** n * random.uniform(0.5, 1.5))
-                    else:
-                        down.add(model.provider)
-                        break
+                        await asyncio.sleep(BACKOFF_S * random.uniform(0.5, 1.5))
+                    elif error.status != 504:
+                        down.add(model.provider)  # after stalls only, another model of this provider may still work
                 else:
                     ms = (time.perf_counter() - started) * 1000
                     attempts.append({"model": model.name, "provider": model.provider, "status": 200, "ms": round(ms)})

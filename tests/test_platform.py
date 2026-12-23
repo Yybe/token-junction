@@ -3,6 +3,8 @@ import json
 import time
 import uuid
 
+import pytest
+
 from .test_contract import text_of, unique
 
 
@@ -30,6 +32,13 @@ def test_500_is_retried_then_falls_back(http, new_team, chat):
     trace = trace_of(http, chat(new_team(), unique("hi"), {"X-Tomato-Chaos": "fail-provider=mock-a"}))
     assert [a.get("status") for a in trace["attempts"]] == [503, 503, 200]
     assert trace["fallback"] is True
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_stalled_call_is_given_up_early_and_tried_again(http, new_team, chat, stream):
+    trace = trace_of(http, chat(new_team(), unique("STALL"), stream=stream))
+    assert [(a["model"], a["status"]) for a in trace["attempts"]] == [("mock-cheap", 504), ("mock-cheap", 200)]
+    assert trace["latency_ms"] < 10_000
 
 
 def test_breaker_opens_for_chaos_but_only_for_that_team(http, new_team, chat):

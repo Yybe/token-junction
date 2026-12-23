@@ -14,4 +14,7 @@ async def connect():
         # Read and write jsonb columns as plain Python objects.
         await connection.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
 
-    return await asyncpg.create_pool(config.DATABASE_URL, min_size=2, max_size=10, init=setup)
+    # Hosted Postgres adds options to the URL that asyncpg does not know. The only one we need is "use SSL".
+    url, _, options = config.DATABASE_URL.partition("?")
+    return await asyncpg.create_pool(url, min_size=1, max_size=5, init=setup, ssl="require" if "ssl" in options else None,
+                                     max_inactive_connection_lifetime=60)

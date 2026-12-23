@@ -244,7 +244,7 @@ async def handle(call, body):
             remember(response)
         return await answer(call, response)
     if call.streamed:
-        chunks = await run(call, models, lambda model: first_chunk(providers.stream(model, body)))
+        chunks = await run(call, models, lambda model, patience: first_chunk(providers.stream(model, body, patience)))
         return StreamingResponse(relay(call, chunks, size, remember), media_type="text/event-stream")
     response = await complete(call, models, body)
     if remember and response["choices"][0]["finish_reason"] == "stop":  # never cache a cut-off answer
@@ -265,7 +265,7 @@ async def run(call, models, send):
 
 
 async def complete(call, models, body):
-    response = await run(call, models, lambda model: providers.complete(model, body))
+    response = await run(call, models, lambda model, patience: providers.complete(model, body, patience))
     message = response["choices"][0]["message"]
     call.add_usage(call.model, response.get("usage"), len(str(body["messages"])), len(str(message)))
     return {

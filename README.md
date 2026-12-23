@@ -10,10 +10,12 @@ curl $URL/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Content-Type: 
   -d '{"model": "auto", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
+**Status:** runs locally with real Groq and Gemini on free tiers. Not production ready: free quotas are small.
+
 ## How it fits together
 
 ```
-client ── Caddy ──┬─ /v1/*     gateway        (hot path) ── Cerebras, Gemini, Groq
+client ── Caddy ──┬─ /v1/*     gateway        (hot path) ── Groq, Gemini
                   ├─ /agent*   refund-agent   ── calls the gateway like any other team
                   └─ /*        control-plane  (admin UI, prompts, dashboard, /api/eval/*, /mcp)
 gateway ── Redis Stream ── trace-worker ── Postgres
@@ -58,18 +60,28 @@ MCP: `claude mcp add --transport http tomato $URL/mcp`, then ask "which team spe
 ## Run it
 
 ```bash
-cp .env.example .env      # fill in at least two provider keys and change the passwords
+cp .env.example .env      # fill in the Groq and Gemini keys, change the passwords
 docker compose up -d --build --wait
 ```
 
-On a server: `./deploy.sh ubuntu@1.2.3.4`. With `SITE_ADDRESS=1-2-3-4.sslip.io` in `.env`, Caddy gets HTTPS by itself.
+**Free hosting (Render + Neon):** `tomato/all_in_one.py` runs all services in one process and `docker build .` packs it
+with Redis. Needed settings: `DATABASE_URL` (Neon's direct URL, not the `-pooler` one), `GROQ_API_KEY`, `GEMINI_API_KEY`,
+`ADMIN_PASSWORD`, `AGENT_API_KEY`, `EVALS_API_KEY`, `EVAL_HOOKS=1`. `./free-test.sh` tries it locally with a free host's
+limits (512 MB, 0.1 CPU): it used about 260 MB, started in 20 s and passed the contract tests.
+
+## Staying free
+
+`config.py` caps every model per minute and per day, at or below the free tier. Over the cap, the model is skipped and
+never called, not even as a last resort. Groq allows 100 requests per day per model. When all quotas are used up,
+callers get `all_providers_failed`. Keep billing off in both provider accounts: that is the real guarantee.
 
 ## Tests
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv -r requirements-dev.txt
 ./dev.sh up      # the full stack with fake providers, on port 8090
-./dev.sh test    # all tests, about 25 s
+./dev.sh test    # all mock tests, about 25 s
+./dev.sh real-up && ./dev.sh real   # real Groq and Gemini, about 30 calls
 BASE_URL=https://live.link .venv/Scripts/python -m pytest tests/test_contract.py -n 2   # against the live link
 ```
 
@@ -88,9 +100,22 @@ The target is a p95 under 50 ms. Run 2 shows the margin is thin on a busy laptop
 and before a switch to a faster embedding model, runs on battery power missed the target.
 Repeat it with `./dev.sh exec mock-provider python -m tests.loadtest`.
 
+## Eval result on real models
+
+`refund-decision`, 10 cases per cell. Small dataset, so read it as a direction, not a proof.
+
+| Model | v1 accuracy | v2 accuracy | v1 latency | v2 latency | v1 cost | v2 cost |
+|---|---|---|---|---|---|---|
+| gemini-3.1-flash-lite | 70% | 100% | 1982 ms | 823 ms | ₹0.012 | ₹0.028 |
+| openai/gpt-oss-20b | 50% (one call failed) | 100% | 447 ms | 474 ms | ₹0.024 | ₹0.046 |
+
+v2 writes the refund rules into the prompt. It costs about twice as much, because the prompt is longer.
+
 ## Known limits
 
 - Budgets are per calendar month in UTC. A request that starts just inside the budget may end slightly over it.
 - A stream cannot switch provider after its first bytes. It ends with a `stream_interrupted` event.
 - The cache compares words, so it can confuse two questions with the same words in another order.
+- Gemini sometimes stalls for over 15 s. We give up after 8 s and try again, so a few answers take about 10 s.
+- On the 0.1 CPU container the gateway adds far more than on a laptop: p95 was about 300 ms in a small sample.
 - Shadow traffic (G3) is not built.

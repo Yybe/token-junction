@@ -30,8 +30,10 @@ At the last byte to the caller. In order: key → requests per minute → budget
   Otherwise one team's test header would switch off a healthy provider for everyone.
 - If every model is skipped, `router.call` tries the skipped ones anyway. A doubtful provider beats a sure error.
 
-Retries: one extra try per provider after about 0.2 s with random jitter, then fallback. No retry after a timeout,
-the caller has already waited 30 s.
+Retries: one extra try after about 0.2 s with random jitter, then fallback. The first try accepts 8 s of silence, the
+second 20 s. Real Gemini calls sometimes hang and work at once when repeated, so giving up early is faster.
+
+Free-tier caps (`limits.take_model_quota`) are checked before every real call, also in the last-resort round.
 
 ## How do you stop the cache from serving a wrong answer?
 
@@ -51,7 +53,8 @@ a wrong answer costs trust. Entries also expire (TTL per team, default 1 hour).
 
 ## What breaks first at 10x traffic?
 
-1. **Provider rate limits.** Free and starter tiers end long before our code does. Fix: paid tiers, more keys.
+1. **Provider quotas.** Groq's free tier gives 10 requests per minute and 100 per day per model. This breaks long before
+   our code does. Fix: paid tiers.
 2. **Gateway CPU.** The embedding costs about 9 ms of CPU per uncached request, by far our biggest cost. More workers and
    machines work right away, because all shared state is in Redis. Next step: move embeddings to their own service.
 3. **Postgres cache search.** It compares every row in one team + scope. Fine for thousands of rows; a team with

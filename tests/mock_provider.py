@@ -2,6 +2,7 @@
 
 Special words in the last user message change the behaviour:
   LONGSTREAM streams 100 words, 15 ms apart, like a real model writing a paragraph
+  STALL      the first call with this text hangs for 12 s, a repeat answers at once (Gemini does this)
   DIE        the stream breaks after two chunks
   GOOD:{..}  in JSON mode, first answer is broken; the repair call gets the JSON after GOOD:
 Model names do too: mock-limited always returns 429, mock-broken always returns 500.
@@ -15,6 +16,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 app = FastAPI()
 FIRST_TOKEN_DELAY = 0.05  # the load test subtracts this to get gateway overhead
+
+
+stalled = set()
 
 
 def words(text):
@@ -61,6 +65,10 @@ async def chat(provider: str, request: Request):
     if model == "mock-broken":
         return JSONResponse({"error": {"message": "boom"}}, 500)
 
+    text = str(body["messages"][-1]["content"])
+    if "STALL" in text and text not in stalled:
+        stalled.add(text)
+        await asyncio.sleep(12)
     await asyncio.sleep(FIRST_TOKEN_DELAY)
     content, tool_calls = answer(body)
     prompt_tokens = sum(words(m.get("content")) for m in body["messages"])

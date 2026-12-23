@@ -6,11 +6,7 @@ import httpx
 
 from .config import PROVIDERS
 
-# connect fast or give up; read = longest silence we accept between two pieces of a response
-TIMEOUT = httpx.Timeout(15, connect=3)
-# A stream sends its first piece early. Gemini sometimes stalls (we saw over 15 s), so give up on it sooner.
-STREAM_TIMEOUT = httpx.Timeout(10, connect=3)
-client = httpx.AsyncClient(timeout=TIMEOUT, limits=httpx.Limits(max_connections=500, max_keepalive_connections=100))
+client = httpx.AsyncClient(limits=httpx.Limits(max_connections=500, max_keepalive_connections=100))
 
 # Only fields every provider understands. Unknown fields make some providers return 400.
 FORWARDED = ("messages", "tools", "tool_choice", "parallel_tool_calls", "temperature", "top_p",
@@ -57,9 +53,10 @@ def clean_message(message, provider):
     return message
 
 
-def request_for(model, payload, timeout=TIMEOUT):
+def request_for(model, payload, silence_s):
+    """silence_s: the longest wait we accept for the next piece of the response."""
     provider = PROVIDERS[model.provider]
-    return client.build_request("POST", f"{provider.base_url}/chat/completions", json=payload, timeout=timeout,
+    return client.build_request("POST", f"{provider.base_url}/chat/completions", json=payload, timeout=httpx.Timeout(silence_s, connect=3),
                                 headers={"Authorization": f"Bearer {provider.api_key}"})
 
 
@@ -72,10 +69,10 @@ def raise_for_status(response):
         raise ProviderError(response.status_code, response.text[:300], retry_after)
 
 
-async def complete(model, body):
+async def complete(model, body, silence_s):
     """One non-streaming call. Returns the response as a dict."""
     try:
-        response = await client.send(request_for(model, build_payload(model, body)))
+        response = await client.send(request_for(model, build_payload(model, body), silence_s))
         raise_for_status(response)
         return response.json()
     except httpx.TimeoutException:
@@ -84,12 +81,12 @@ async def complete(model, body):
         raise ProviderError(502, f"provider connection failed: {type(error).__name__}")
 
 
-async def stream(model, body):
+async def stream(model, body, silence_s):
     """One streaming call. Yields chunks as dicts; the last one carries token usage."""
     payload = {**build_payload(model, body), "stream": True, "stream_options": {"include_usage": True}}
     response = None
     try:
-        response = await client.send(request_for(model, payload, STREAM_TIMEOUT), stream=True)
+        response = await client.send(request_for(model, payload, silence_s), stream=True)
         if response.status_code != 200:
             await response.aread()
         raise_for_status(response)

@@ -48,7 +48,8 @@ control-plane ── eval_runs table ── eval-worker ── gateway
 - [x] 8. Prompt registry, datasets, eval worker, promote (M6)
 - [x] 9. Refund agent (M8)
 - [x] 10. Admin UI (G1), load test (G2, laptop numbers; repeat on the server), README, WALKTHROUGH
-- [ ] 11. Real providers, deploy, run contract tests against the live URL
+- [x] 11a. Real Groq and Gemini locally, free-tier caps, one-container build for a free host
+- [ ] 11b. Deploy (needs approval), run contract tests against the live URL
 - [x] 12. MCP server and Hindi PII done. Shadow traffic (G3) not built
 
 ## Things the brief implies but does not say
