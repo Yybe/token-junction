@@ -72,6 +72,8 @@ else:
         Model("qwen/qwen3.8-27b", "groq", 0.80, 4.00, 7, 450, {"reasoning_effort": "none"}),
         Model("gemini-3.1-flash-lite", "gemini", 0.25, 1.50, 5, 700, **_gemini),
         Model("gemini-3.5-flash-lite", "gemini", 0.30, 2.50, 6, 2000, **_gemini),
+        # Spare capacity: its own free quota, so Gemini can still answer when the two models above are used up.
+        Model("gemini-3-flash-preview", "gemini", 0.50, 3.00, 8, 1000, **_gemini),
     ]
 
 # A provider without a key does not exist as far as routing is concerned.

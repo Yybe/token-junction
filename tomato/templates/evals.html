@@ -6,14 +6,14 @@
 <label>Prompt <select name="prompt_name">{% for name in prompts %}<option{% if name == "refund-decision" %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
 <label>Version A <input name="version_a" type="number" min="1" value="1" style="width:80px"></label><label>Version B <input name="version_b" type="number" min="1" value="2" style="width:80px"></label>
 <label>Dataset <select name="dataset">{% for d in datasets %}<option>{{ d }}</option>{% endfor %}</select></label>
-<label>Models (hold Ctrl for several) <select name="models" multiple size="4" required>{% for m in models %}<option{% if loop.index <= 2 %} selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+<label>Models (hold Ctrl for several) <select name="models" multiple size="4" required>{% for m in models %}<option{% if m in default_models %} selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
 <button>Start run</button></form>
 {% for r in runs %}
 <section class="panel"><h2 style="margin-top:0">Run {{ r.id }}: {{ r.prompt_name }} on {{ r.dataset }} <span class="tag {{ 'bad' if r.status == 'failed' else 'warn' if r.status != 'done' }}">{{ r.status }}</span></h2>
 {% if r.error %}<p>{{ r.error }}</p>{% endif %}
 {% if r.status in ("queued", "running") %}<p>{{ r.results | length }} answers so far. Reload to update.</p>{% endif %}
 <div class="scroll"><table><tr><th>Model</th><th>Version</th><th class="num">Accuracy</th><th style="width:26%"></th><th class="num">Avg latency</th><th class="num">Cost</th><th class="num">Failed calls</th></tr>
-{% for s in r.summary %}<tr><td>{{ s.model }}</td><td>v{{ s.version }}</td><td class="num">{{ (s.accuracy * 100) | round | int }}%</td><td><div class="bar" style="width:{{ s.accuracy * 100 }}%"></div></td><td class="num">{{ s.avg_latency_ms | round | int }} ms</td><td class="num">₹{{ "%.4f" | format(s.cost_inr) }}</td><td class="num">{{ s.errors }}</td></tr>{% endfor %}</table></div>
-<details><summary>Every answer</summary><div class="scroll"><table><tr><th>Item</th><th>Model</th><th>Version</th><th>Answer</th><th></th></tr>{% for x in r.results %}<tr><td>{{ x.item + 1 }}</td><td>{{ x.model }}</td><td>v{{ x.version }}</td><td>{{ x.error or x.output[:200] }}</td><td><span class="tag {{ '' if x.correct else 'bad' }}">{{ "right" if x.correct else "wrong" }}</span></td></tr>{% endfor %}</table></div></details>
+{% for s in r.summary %}<tr><td>{{ s.model }}</td><td>v{{ s.version }}</td>{% if s.accuracy is none %}<td class="num">n/a</td><td></td><td class="num">n/a</td>{% else %}<td class="num">{{ (s.accuracy * 100) | round | int }}%</td><td><div class="bar" style="width:{{ s.accuracy * 100 }}%"></div></td><td class="num">{{ s.avg_latency_ms | round | int }} ms</td>{% endif %}<td class="num">₹{{ "%.4f" | format(s.cost_inr) }}</td><td class="num">{{ s.errors }}</td></tr>{% endfor %}</table></div>
+<details><summary>Every answer</summary><div class="scroll"><table><tr><th>Item</th><th>Model</th><th>Version</th><th>Answer</th><th></th></tr>{% for x in r.results %}<tr><td>{{ x.item + 1 }}</td><td>{{ x.model }}</td><td>v{{ x.version }}</td><td>{{ x.error or x.output[:200] }}</td><td>{% if x.error %}<span class="tag">failed</span>{% else %}<span class="tag {{ '' if x.correct else 'bad' }}">{{ "right" if x.correct else "wrong" }}</span>{% endif %}</td></tr>{% endfor %}</table></div></details>
 </section>{% else %}<p>No runs yet. Start one above.</p>{% endfor %}
 {% endblock %}

@@ -315,6 +315,8 @@ async def evals_page(request: Request, db=Depends(database)):
     ids = await db.fetch("SELECT id FROM eval_runs ORDER BY id DESC LIMIT 10")
     return page(request, "evals.html", runs=[await reports.eval_report(db, r["id"]) for r in ids],
                 prompts=await all_prompts(db), models=list(config.MODELS),
+                # One model per provider, so the default run compares two providers.
+                default_models={next(m.name for m in config.MODELS.values() if m.provider == p) for p in config.PROVIDERS},
                 datasets=[r["name"] for r in await db.fetch("SELECT name FROM datasets ORDER BY name")])
 
 

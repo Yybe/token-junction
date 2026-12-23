@@ -76,8 +76,8 @@ async def eval_report(db, run_id):
     if run is None:
         return None
     summary = await db.fetch("""
-        SELECT version, model, count(*) AS items, avg(correct::int)::float AS accuracy,
-               avg(latency_ms) AS avg_latency_ms, sum(cost_inr) AS cost_inr, count(error) AS errors
+        SELECT version, model, count(*) AS items, avg(correct::int) FILTER (WHERE error IS NULL)::float AS accuracy,  -- failed calls are not wrong answers
+               avg(latency_ms) FILTER (WHERE error IS NULL) AS avg_latency_ms, sum(cost_inr) AS cost_inr, count(error) AS errors
         FROM eval_results WHERE run_id = $1 GROUP BY version, model ORDER BY model, version""", run_id)
     results = await db.fetch("SELECT version, model, item, output, correct, error FROM eval_results "
                              "WHERE run_id = $1 ORDER BY item, model, version", run_id)

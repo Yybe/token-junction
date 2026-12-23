@@ -14,7 +14,8 @@ BASE_URL = os.environ.get("BASE_URL", "http://localhost")
 MAIN = {"groq": "openai/gpt-oss-20b", "gemini": "gemini-3.1-flash-lite"}
 # Published list prices in USD per 1M tokens, written out again here so a typo in the catalog is caught.
 PRICES = {"openai/gpt-oss-20b": (0.17, 0.36), "openai/gpt-oss-120b": (0.33, 0.71), "qwen/qwen3.8-27b": (0.80, 4.00),
-          "gemini-3.1-flash-lite": (0.25, 1.50), "gemini-3.5-flash-lite": (0.30, 2.50)}
+          "gemini-3.1-flash-lite": (0.25, 1.50), "gemini-3.5-flash-lite": (0.30, 2.50),
+          "gemini-3-flash-preview": (0.50, 3.00)}
 UPSTREAM = {"groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
             "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY")}
 PINNED = {"X-Tomato-No-Fallback": "1", "X-Tomato-Cache": "off"}

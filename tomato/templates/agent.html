@@ -6,7 +6,7 @@
 <div id="out" aria-live="polite"></div>
 <h2>Mock orders</h2>
 <div class="scroll"><table><tr><th>Order</th><th>Item</th><th class="num">Amount</th><th>Status</th><th></th></tr>
-{% for o in orders %}<tr><td>{{ o.id }}</td><td>{{ o.item }}</td><td class="num">₹{{ o.amount_inr }}</td><td>{% if o.status == "delivered" %}delivered {{ o.delivered_days_ago }} days ago{% else %}in transit{% endif %}</td><td>{% if o.refunded %}<span class="tag">refunded</span>{% endif %}</td></tr>{% endfor %}</table></div>
+{% for o in orders %}<tr><td>{{ o.id }}</td><td>{{ o.item }}</td><td class="num">₹{{ o.amount_inr }}</td><td>{% if o.status == "delivered" %}delivered {% if o.delivered_days_ago == 0 %}today{% elif o.delivered_days_ago == 1 %}yesterday{% else %}{{ o.delivered_days_ago }} days ago{% endif %}{% else %}in transit{% endif %}</td><td>{% if o.refunded %}<span class="tag">refunded</span>{% endif %}</td></tr>{% endfor %}</table></div>
 <p style="margin-top:14px"><button class="quiet" id="reset">Undo all mock refunds</button></p>
 <script>
 const out = document.getElementById("out");
