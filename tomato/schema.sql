@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS teams (
     budget_tokens   bigint,
     blocked_topics  text[] NOT NULL DEFAULT '{}',
     cache_enabled   boolean NOT NULL DEFAULT true,
-    cache_threshold double precision NOT NULL DEFAULT 0.90,
+    cache_threshold double precision NOT NULL DEFAULT 0.85,
     cache_ttl_s     int NOT NULL DEFAULT 3600,
     created_at      timestamptz NOT NULL DEFAULT now()
 );

@@ -16,12 +16,12 @@ _threads = ThreadPoolExecutor(os.cpu_count())  # more threads than cores only ma
 def load_model():
     global _model
     # One thread per embedding: many small jobs side by side beat one job using every core.
-    _model = TextEmbedding("BAAI/bge-small-en-v1.5", threads=1)
+    _model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2", threads=1)
     list(_model.embed(["warm up"]))
 
 
 async def embed(text):
-    """Takes about 15 ms of CPU. Runs in a thread, so the event loop keeps serving other requests meanwhile."""
+    """Costs about 5 to 10 ms of CPU. Runs in a thread, so the event loop keeps serving other requests meanwhile."""
     vector = await asyncio.get_running_loop().run_in_executor(_threads, lambda: next(iter(_model.embed([text]))))
     return "[" + ",".join(f"{x:.6f}" for x in vector) + "]"  # pgvector's text format
 
@@ -51,7 +51,7 @@ def scope_of(body, prompt_ref):
 FILLER = set("a an the is are was were be do does did can could would should will may i me my we our you your it its "
              "of to for in on at by with and s re m ll what whats which who how tell explain give show please "
              "hi hello hey thanks kindly want need know about there this that".split())
-EXTRA_WORD_SIMILARITY = 0.95  # measured: harmless extras score above this, narrowing ones below
+EXTRA_WORD_SIMILARITY = 0.92  # measured on our examples: narrowing extras (green tea) reach 0.90
 ORDER_MATTERS = {"to", "from", "than", "before", "after", "over", "into"}
 
 

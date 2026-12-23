@@ -8,8 +8,8 @@ def test_small_rewording_is_the_same_question():
 
 
 def test_extra_words_need_a_very_high_similarity():
-    assert same_question("How do I reset my password?", "I forgot my password, how do I reset it?", similarity=0.955)
-    assert not same_question("Benefits of tea?", "Benefits of green tea?", similarity=0.908)
+    assert same_question("How do I reset my password?", "I forgot my password, how do I reset it?", similarity=0.941)
+    assert not same_question("Benefits of tea?", "Benefits of green tea?", similarity=0.897)
 
 
 def test_look_alikes_are_different_questions():

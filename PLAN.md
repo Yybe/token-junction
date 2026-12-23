@@ -38,18 +38,18 @@ control-plane ── eval_runs table ── eval-worker ── gateway
 
 ## Tasks (each ends with a passing check and a commit)
 
-- [ ] 1. Compose stack, schema, mock provider, contract tests (failing)
-- [ ] 2. Gateway: keys, non-stream, stream, tools (M1)
-- [ ] 3. Routing, retry, fallback, breaker, chaos (M2)
-- [ ] 4. RPM, ₹ and token budgets, usage accounting (M3)
-- [ ] 5. PII, blocked topics, schema repair (M5)
-- [ ] 6. Semantic cache (M4)
-- [ ] 7. Trace stream, worker, dashboard (M7)
-- [ ] 8. Prompt registry, datasets, eval worker, promote (M6)
-- [ ] 9. Refund agent (M8)
-- [ ] 10. Admin UI (G1), load test (G2), README, WALKTHROUGH
+- [x] 1. Compose stack, schema, mock provider, contract tests (failing)
+- [x] 2. Gateway: keys, non-stream, stream, tools (M1)
+- [x] 3. Routing, retry, fallback, breaker, chaos (M2)
+- [x] 4. RPM, ₹ and token budgets, usage accounting (M3)
+- [x] 5. PII, blocked topics, schema repair (M5)
+- [x] 6. Semantic cache (M4)
+- [x] 7. Trace stream, worker, dashboard (M7)
+- [x] 8. Prompt registry, datasets, eval worker, promote (M6)
+- [x] 9. Refund agent (M8)
+- [x] 10. Admin UI (G1), load test (G2, laptop numbers; repeat on the server), README, WALKTHROUGH
 - [ ] 11. Real providers, deploy, run contract tests against the live URL
-- [ ] 12. If time allows: MCP server (bonus), Hindi PII (bonus), shadow traffic (G3)
+- [x] 12. MCP server and Hindi PII done. Shadow traffic (G3) not built
 
 ## Things the brief implies but does not say
 
