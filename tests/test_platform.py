@@ -200,3 +200,23 @@ def test_admin_can_run_a_team_from_the_ui(http, chat):
 def test_other_websites_cannot_post_admin_forms(http):
     response = http.post("/teams", auth=ADMIN, data={"name": "x"}, headers={"Origin": "https://evil.example"})
     assert response.status_code == 403
+
+
+# --- Bonus: MCP server ---
+
+def test_mcp_server_answers_who_spent_the_most(http, new_team, chat):
+    import asyncio
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+    trace_of(http, chat(new_team(), unique("hi")))
+
+    async def ask():
+        async with streamablehttp_client(f"{http.base_url}/mcp") as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                names = {tool.name for tool in (await session.list_tools()).tools}
+                result = await session.call_tool("spend_by_team", {"day": "today"})
+                return names, json.loads(result.content[0].text)
+    names, report = asyncio.run(ask())
+    assert {"spend_by_team", "gateway_health", "recent_problems"} <= names
+    assert report["teams"][0]["spend_inr"] > 0

@@ -14,7 +14,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import breaker, config, db, limits, prompts, reports, seed, teams
+from . import breaker, config, db, limits, mcp_server, prompts, reports, seed, teams
 
 HERE = Path(__file__).parent
 templates = Jinja2Templates(HERE / "templates")
@@ -25,7 +25,8 @@ async def lifespan(app):
     app.state.db = await db.connect()
     await app.state.db.execute((HERE / "schema.sql").read_text(encoding="utf8"))
     await seed.run(app.state.db)
-    yield
+    async with mcp.session_manager.run():
+        yield
     await app.state.db.close()
 
 
@@ -323,3 +324,9 @@ async def start_eval_form(prompt_name: str = Form(), version_a: int = Form(), ve
     await api_start_eval(NewEval(prompt_name=prompt_name, versions=sorted({version_a, version_b}), models=models,
                                  dataset=dataset), db)
     return back_to("/evals")
+
+
+# --- MCP ------------------------------------------------------------------------------------------
+# Mounted last and at the root: it only answers /mcp, and every route above is matched first.
+mcp = mcp_server.build(lambda: app.state.db)
+app.mount("/", mcp.streamable_http_app())
