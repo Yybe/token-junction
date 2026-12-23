@@ -132,3 +132,8 @@ CREATE TABLE IF NOT EXISTS refunds (
     reason     text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- A/B routing: a share of a team's traffic goes to a second model, and each trace records its arm.
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS ab_model text;  -- NULL = no test running
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS ab_percent int NOT NULL DEFAULT 0 CHECK (ab_percent BETWEEN 0 AND 100);
+ALTER TABLE traces ADD COLUMN IF NOT EXISTS ab_variant text;  -- 'A' = the policy's choice, 'B' = ab_model

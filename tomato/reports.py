@@ -2,7 +2,7 @@
 
 TRACE_LIST = ("SELECT x.id::text, x.ts, t.name AS team, x.route, x.policy, x.provider, x.model, x.status, x.error, "
               "x.prompt_tokens, x.completion_tokens, x.cost_inr, x.latency_ms, x.provider_ms, x.cache_hit, x.fallback, "
-              "x.repaired, x.streamed, x.prompt_ref, x.trace_group, x.attempts, x.request_text, x.response_text "
+              "x.repaired, x.streamed, x.ab_variant, x.prompt_ref, x.trace_group, x.attempts, x.request_text, x.response_text "
               "FROM traces x JOIN teams t ON t.id = x.team_id ")
 
 
@@ -23,7 +23,7 @@ async def stats(db, hours=24):
                coalesce(sum(prompt_tokens + completion_tokens), 0) AS tokens
         FROM traces WHERE ts > now() - make_interval(hours => $1)""", hours)
     return {"hours": hours, **dict(totals), "spend_by_team": await spend_by_team(db, hours),
-            "by_model": await by_model(db, hours)}
+            "by_model": await by_model(db, hours), "ab_tests": await ab_tests(db, hours)}
 
 
 async def spend_by_team(db, hours=24):
@@ -45,6 +45,23 @@ async def by_model(db, hours=24):
                percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms
         FROM traces WHERE model IS NOT NULL AND ts > now() - make_interval(hours => $1)
         GROUP BY provider, model ORDER BY requests DESC""", hours)
+    return [dict(r) for r in rows]
+
+
+async def ab_tests(db, hours=24):
+    """Online metrics per A/B arm, from live traffic. Same formulas as the dashboard totals."""
+    rows = await db.fetch("""
+        SELECT t.name AS team, t.ab_model, t.ab_percent, x.ab_variant AS variant, count(*) AS requests,
+               coalesce(percentile_cont(0.50) WITHIN GROUP (ORDER BY x.latency_ms) FILTER (WHERE x.status = 200), 0) AS p50_ms,
+               coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY x.latency_ms) FILTER (WHERE x.status = 200), 0) AS p95_ms,
+               avg((x.status >= 500)::int)::float AS error_rate,
+               coalesce(avg(x.cost_inr) FILTER (WHERE x.status = 200), 0) AS avg_cost_inr,
+               coalesce(avg(x.cache_hit::int) FILTER (WHERE x.status = 200), 0)::float AS cache_hit_rate,
+               coalesce(avg(x.fallback::int) FILTER (WHERE x.status = 200), 0)::float AS fallback_rate,
+               string_agg(DISTINCT x.model, ', ') AS models
+        FROM traces x JOIN teams t ON t.id = x.team_id
+        WHERE x.ab_variant IS NOT NULL AND x.ts > now() - make_interval(hours => $1)
+        GROUP BY t.name, t.ab_model, t.ab_percent, x.ab_variant ORDER BY t.name, x.ab_variant""", hours)
     return [dict(r) for r in rows]
 
 

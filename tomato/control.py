@@ -68,6 +68,9 @@ class EvalTeam(BaseModel):
     # The hook is public, so a team without an explicit budget still gets a cap that protects our provider credit.
     budget_inr: float = Field(100, ge=0)
     blocked_topics: list[str] = []
+    # Optional extras, not part of the graders' contract: start an A/B test on the new team.
+    ab_model: str | None = None
+    ab_percent: int = Field(0, ge=0, le=100)
 
 
 def hooks_enabled():
@@ -78,9 +81,12 @@ def hooks_enabled():
 @app.post("/api/eval/team", dependencies=[Depends(hooks_enabled)])
 async def create_eval_team(team: EvalTeam | None = None, db=Depends(database)):
     team = team or EvalTeam()
+    if team.ab_model is not None and team.ab_model not in config.MODELS:
+        raise HTTPException(400, f"unknown model: {team.ab_model}")
     team_id = await db.fetchval(
-        "INSERT INTO teams (name, policy, budget_inr, blocked_topics) VALUES ($1, 'cheapest', $2, $3) RETURNING id",
-        f"eval-{uuid.uuid4().hex[:8]}", team.budget_inr, team.blocked_topics)
+        "INSERT INTO teams (name, policy, budget_inr, blocked_topics, ab_model, ab_percent) "
+        "VALUES ($1, 'cheapest', $2, $3, $4, $5) RETURNING id",
+        f"eval-{uuid.uuid4().hex[:8]}", team.budget_inr, team.blocked_topics, team.ab_model, team.ab_percent)
     return {"api_key": await teams.create_key(db, team_id, team.rpm)}
 
 
@@ -152,7 +158,7 @@ async def teams_page(request: Request, db=Depends(database)):
                        WHERE r.team_id = t.id) AS routes
         FROM teams t ORDER BY t.name LIKE 'eval-%', t.id DESC LIMIT 60""")
     listed = [{**dict(r), "spent": await limits.spent_this_month(r["id"])} for r in rows]
-    return page(request, "teams.html", teams=listed, policies=config.POLICIES, new_key=request.cookies.get("new_key"))
+    return page(request, "teams.html", teams=listed, policies=config.POLICIES, models=list(config.MODELS), new_key=request.cookies.get("new_key"))
 
 
 @app.post("/teams", dependencies=[Depends(admin)])
@@ -166,14 +172,18 @@ async def create_team(name: str = Form(), rpm: int = Form(60), db=Depends(databa
 @app.post("/teams/{id}", dependencies=[Depends(admin)])
 async def update_team(id: int, policy: str = Form(), budget_inr: str = Form(""), budget_tokens: str = Form(""),
                       blocked_topics: str = Form(""), cache_threshold: float = Form(ge=0, le=1),
-                      cache_ttl_s: int = Form(ge=0), cache_enabled: bool = Form(False), db=Depends(database)):
+                      cache_ttl_s: int = Form(ge=0), cache_enabled: bool = Form(False), ab_model: str = Form(""),
+                      ab_percent: int = Form(0, ge=0, le=100), db=Depends(database)):
     if policy not in config.POLICIES:
         raise HTTPException(400, "unknown policy")
+    if ab_model and ab_model not in config.MODELS:
+        raise HTTPException(400, "unknown model")
     topics = [t.strip() for t in blocked_topics.split(",") if t.strip()]
     await db.execute("UPDATE teams SET policy = $2, budget_inr = $3, budget_tokens = $4, blocked_topics = $5, "
-                     "cache_threshold = $6, cache_ttl_s = $7, cache_enabled = $8 WHERE id = $1",
+                     "cache_threshold = $6, cache_ttl_s = $7, cache_enabled = $8, ab_model = $9, ab_percent = $10 "
+                     "WHERE id = $1",
                      id, policy, number_or_none(budget_inr), number_or_none(budget_tokens, int), topics,
-                     cache_threshold, cache_ttl_s, cache_enabled)
+                     cache_threshold, cache_ttl_s, cache_enabled, ab_model or None, ab_percent if ab_model else 0)
     return back_to("/teams")
 
 

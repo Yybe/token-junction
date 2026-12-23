@@ -17,7 +17,7 @@ from .tracing import STREAM
 GROUP, NAME = "trace-writers", "worker-1"
 COLUMNS = ("id", "ts", "team_id", "trace_group", "route", "policy", "provider", "model", "prompt_ref", "status", "error",
            "prompt_tokens", "completion_tokens", "cost_inr", "latency_ms", "provider_ms", "streamed", "cache_hit",
-           "fallback", "repaired", "attempts", "request_text", "response_text")
+           "fallback", "repaired", "attempts", "request_text", "response_text", "ab_variant")
 INSERT = (f"INSERT INTO traces ({', '.join(COLUMNS)}) VALUES ({', '.join(f'${i + 1}' for i in range(len(COLUMNS)))}) "
           "ON CONFLICT (id) DO NOTHING")
 
@@ -25,7 +25,7 @@ INSERT = (f"INSERT INTO traces ({', '.join(COLUMNS)}) VALUES ({', '.join(f'${i +
 def to_row(fields):
     trace = json.loads(fields["trace"])
     trace["ts"] = datetime.fromisoformat(trace["ts"])
-    return [trace[c] for c in COLUMNS]
+    return [trace.get(c) for c in COLUMNS]  # get: traces queued by an older version lack new fields
 
 
 async def main():

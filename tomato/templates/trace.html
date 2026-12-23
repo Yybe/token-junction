@@ -11,7 +11,7 @@
 <div><dt>Cost</dt><dd>₹{{ "%.5f" | format(trace.cost_inr) }}</dd></div>
 </dl>
 <h2>Routing</h2>
-<p>Asked for "{{ trace.route }}", policy {{ trace.policy }}{% if trace.prompt_ref %}, prompt {{ trace.prompt_ref }}{% endif %}.</p>
+<p>Asked for "{{ trace.route }}", policy {{ trace.policy }}{% if trace.prompt_ref %}, prompt {{ trace.prompt_ref }}{% endif %}{% if trace.ab_variant %}, A/B arm {{ trace.ab_variant }}{% endif %}.</p>
 <div class="scroll"><table><tr><th>Try</th><th>Model</th><th>Provider</th><th>Result</th><th class="num">Time</th></tr>
 {% for a in trace.attempts %}<tr><td>{{ loop.index }}</td><td>{{ a.model }}</td><td>{{ a.provider }}</td><td>{% if a.skipped %}<span class="tag warn">skipped: {{ a.skipped }}</span>{% elif a.status == 200 %}<span class="tag">200</span>{% else %}<span class="tag bad">{{ a.status }}</span> {{ a.error }}{% endif %}</td><td class="num">{{ a.ms if a.ms is defined else "" }}{{ " ms" if a.ms is defined }}</td></tr>
 {% else %}<tr><td colspan="5">No provider was called.</td></tr>{% endfor %}</table></div>

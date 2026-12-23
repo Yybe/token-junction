@@ -45,6 +45,13 @@ p95 {{ b.p95 | round | int }} ms</title></rect>{% endfor %}
 </table></div>
 {% else %}<p>No requests yet. Send one to /v1/chat/completions, or <a href="/agent">ask the refund agent</a>.</p>{% endif %}
 
+<h2>A/B tests</h2>
+{% if stats.ab_tests %}<p>Arm A is the team's policy choice, arm B the test model. Live traffic, last {{ hours }} hours.</p>
+<div class="scroll"><table><tr><th>Team</th><th>Arm</th><th>Models that answered</th><th class="num">Requests</th><th class="num">p50</th><th class="num">p95</th><th class="num">Avg cost</th><th class="num">Errors</th><th class="num">Cache hits</th><th class="num">Fallback</th></tr>
+{% for a in stats.ab_tests %}<tr><td>{{ a.team }}</td><td>{{ a.variant }}{% if a.variant == "B" %} ({{ a.ab_model or "test ended" }}, {{ a.ab_percent }}%){% endif %}</td><td>{{ a.models or "cache" }}</td><td class="num">{{ a.requests }}</td><td class="num">{{ a.p50_ms | round | int }} ms</td><td class="num">{{ a.p95_ms | round | int }} ms</td><td class="num">₹{{ "%.5f" | format(a.avg_cost_inr) }}</td><td class="num">{{ (a.error_rate * 100) | round(1) }}%</td><td class="num">{{ (a.cache_hit_rate * 100) | round | int }}%</td><td class="num">{{ (a.fallback_rate * 100) | round | int }}%</td></tr>{% endfor %}
+</table></div>
+{% else %}<p>No A/B test is running. Set a test model and a share of traffic on a team in <a href="/teams">Teams</a>.</p>{% endif %}
+
 <h2>Providers</h2>
 <div class="row">{% for name, state in breakers.items() %}<span>{{ name }} <span class="tag {{ 'bad' if state == 'open' else 'warn' if state == 'half-open' }}">breaker {{ state }}</span></span>{% endfor %}</div>
 <div class="scroll"><table><tr><th>Model</th><th>Provider</th><th class="num">Requests</th><th class="num">p50</th><th class="num">p95</th><th class="num">Spend</th></tr>

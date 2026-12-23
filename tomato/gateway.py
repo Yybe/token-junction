@@ -5,6 +5,7 @@ Order of the hot path, cheapest checks first:
 Everything after the answer (trace, cache write) happens in the background.
 """
 import json
+import random
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -73,6 +74,7 @@ class Call:
         self.prompt_tokens = self.completion_tokens = 0
         self.cost = self.provider_ms = 0.0
         self.reserved = None  # (inr, tokens) while the request runs
+        self.variant = None  # A/B arm, when the team runs a test
 
     def add_usage(self, model, usage, prompt_chars, output_chars):
         """Counts what the provider reports. Without a report (stream cut off) we estimate 4 characters per token."""
@@ -110,7 +112,7 @@ class Call:
             "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens, "cost_inr": self.cost,
             "latency_ms": (time.perf_counter() - self.started) * 1000, "provider_ms": self.provider_ms,
             "streamed": self.streamed, "cache_hit": self.cache_hit, "fallback": self.fallback,
-            "repaired": self.repaired, "attempts": self.attempts,
+            "repaired": self.repaired, "attempts": self.attempts, "ab_variant": self.variant,
             "request_text": guardrails.redact(self.request_text)[:2000],
             "response_text": guardrails.redact(self.response_text)[:2000],
         })
@@ -195,6 +197,7 @@ async def handle(call, body):
     # 2. Budget. Before the cache on purpose: an exhausted team is blocked, whatever it asks.
     models = await router.candidates(call.route, call.policy,
                                      body.get("max_tokens") or body.get("max_completion_tokens"))
+    choose_ab_arm(call, models)
     if call.pinned:
         models = models[:1]
     size = len(json.dumps(body["messages"]))
@@ -250,6 +253,19 @@ async def handle(call, body):
     if remember and response["choices"][0]["finish_reason"] == "stop":  # never cache a cut-off answer
         remember(response)
     return await answer(call, response)
+
+
+def choose_ab_arm(call, models):
+    """A/B routing. Only for requests the policy routes ("auto", a route or policy name): a caller that names a
+    model gets that model. Arm B puts the test model first; its fallbacks stay the same, so B is as safe as A."""
+    team = call.team
+    if not team["ab_model"] or not team["ab_percent"] or call.pinned or call.route in config.MODELS:
+        return
+    if team["ab_model"] not in [m.name for m in models]:
+        return  # the test model left the catalog: run everything as A, without a label
+    call.variant = "B" if random.random() * 100 < team["ab_percent"] else "A"
+    if call.variant == "B":
+        models.sort(key=lambda m: m.name != team["ab_model"])  # stable: the rest keep the policy order
 
 
 async def run(call, models, send):

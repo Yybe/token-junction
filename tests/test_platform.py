@@ -253,3 +253,34 @@ def test_small_max_tokens_avoids_models_that_think_first(new_team, chat):
     team = new_team()
     assert chat(team, unique("hi"), max_tokens=10).headers["x-tomato-model"] != "mock-cheap"
     assert chat(team, unique("hi")).headers["x-tomato-model"] == "mock-cheap"
+
+
+# --- Bonus: A/B routing ---
+
+def test_ab_routing_splits_auto_traffic_and_reports_both_arms(http, new_team, chat):
+    team = new_team(ab_model="mock-fast", ab_percent=50)
+    traces = [trace_of(http, chat(team, unique("hi"))) for _ in range(30)]
+    arms = {t["ab_variant"] for t in traces}
+    assert arms == {"A", "B"}, "with 50% and 30 requests both arms must appear"
+    for t in traces:
+        assert t["model"] == ("mock-fast" if t["ab_variant"] == "B" else "mock-cheap")
+    report = [a for a in http.get("/api/stats").json()["ab_tests"] if a["team"] == traces[0]["team"]]
+    assert {a["variant"] for a in report} == {"A", "B"} and sum(a["requests"] for a in report) == 30
+
+
+def test_ab_routing_leaves_named_models_and_other_teams_alone(http, new_team, chat):
+    named = trace_of(http, chat(new_team(ab_model="mock-fast", ab_percent=100), unique("hi"), model="mock-best"))
+    assert named["model"] == "mock-best" and named["ab_variant"] is None
+    plain = trace_of(http, chat(new_team(), unique("hi")))
+    assert plain["ab_variant"] is None
+
+
+def test_ab_arm_b_still_falls_back(http, new_team, chat):
+    response = chat(new_team(ab_model="mock-fast", ab_percent=100), unique("hi"),
+                    {"X-Tomato-Chaos": "fail-provider=mock-b"})
+    trace = trace_of(http, response)
+    assert response.status_code == 200 and trace["ab_variant"] == "B" and trace["provider"] != "mock-b"
+
+
+def test_ab_hook_rejects_unknown_model(http):
+    assert http.post("/api/eval/team", json={"ab_model": "no-such-model", "ab_percent": 10}).status_code == 400
