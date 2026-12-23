@@ -1,0 +1,25 @@
+# Render reads this file (New > Blueprint) and creates the one free web service.
+# It builds the last stage of the Dockerfile: every service in one container.
+# "sync: false" means Render asks for the value in its dashboard, so no secret is ever in git.
+services:
+  - type: web
+    name: tomato-ai-gateway
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL # connection string from Neon
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: EVAL_HOOKS
+        value: "1"
+      - key: AGENT_API_KEY
+        generateValue: true
+      - key: EVALS_API_KEY
+        generateValue: true
