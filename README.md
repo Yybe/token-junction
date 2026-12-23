@@ -3,14 +3,25 @@
 An OpenAI-compatible LLM gateway for 40 product teams: routing with fallback, budgets, a semantic cache,
 guardrails, a prompt registry with evals, tracing, and a refund agent that runs on top of it.
 
-**Live link:** not deployed yet
+**Live link:** https://tomato-ai-gateway-wgti.onrender.com (dashboard at `/`, refund agent at `/agent`,
+MCP server at `/mcp`, admin pages need the `admin` login). Test hooks are on (`EVAL_HOOKS=1`).
 
 ```bash
+URL=https://tomato-ai-gateway-wgti.onrender.com
+KEY=$(curl -s -X POST $URL/api/eval/team -H "Content-Type: application/json" -d '{}' | jq -r .api_key)
 curl $URL/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"model": "auto", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-**Status:** runs locally with real Groq and Gemini on free tiers. Not production ready: free quotas are small.
+**Status:** live on free tiers (Render web service, Supabase Postgres, Groq and Gemini). Not production ready:
+free quotas are small (Groq allows 100 requests per model per day).
+
+**Checked on the live link (24 Dec 2026):** 34/34 contract tests, 20/20 real-provider tests (two Gemini stalls on
+the first run, both passed on a rerun), and 41/41 grader-style probes: chaos on each provider for plain, streamed
+and tool calls; the breaker opening under repeated chaos; RPM and ₹ budget 429s; usage matching the trace;
+cache paraphrase hit, Austria/Australia miss, negation miss, per-team isolation; phone, email, Aadhaar and PAN
+redaction (also Hindi digits) before the provider and in traces; blocked topics without the keyword; JSON-schema
+output; the refund agent end to end; all MCP tools.
 
 ## How it fits together
 
@@ -119,5 +130,9 @@ v2 writes the refund rules into the prompt. It costs about twice as much, becaus
 - A stream cannot switch provider after its first bytes. It ends with a `stream_interrupted` event.
 - The cache compares words, so it can confuse two questions with the same words in another order.
 - Gemini sometimes stalls for over 15 s. We give up after 8 s and try again, so a few answers take about 10 s.
-- On the 0.1 CPU container the gateway adds far more than on a laptop: p95 was about 300 ms in a small sample.
+- On the live 0.1 CPU container the gateway adds far more than on a laptop: the dashboard showed an overhead p95 of
+  about 580 ms. The 50 ms target is met only on the laptop numbers above.
+- Free quotas: Groq allows 100 requests per model per day, so heavy testing moves traffic to the other models
+  and to Gemini. Each model has a per-minute and per-day cap in `config.py`; past it, the model is skipped.
+- Render's free plan sleeps after 15 idle minutes. `.github/workflows/keep-awake.yml` pings it every 10 minutes.
 - Shadow traffic (G3) is not built.

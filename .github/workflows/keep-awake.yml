@@ -1,0 +1,12 @@
+# Render's free plan puts the service to sleep after 15 idle minutes, and waking it takes about a minute.
+# Pinging the health check every 10 minutes keeps the live link awake for graders. Free for public repos.
+name: keep-awake
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS -m 120 https://tomato-ai-gateway-wgti.onrender.com/healthz
