@@ -21,7 +21,7 @@ the first run, both passed on a rerun), and 41/41 grader-style probes: chaos on 
 and tool calls; the breaker opening under repeated chaos; RPM and ₹ budget 429s; usage matching the trace;
 cache paraphrase hit, Austria/Australia miss, negation miss, per-team isolation; phone, email, Aadhaar and PAN
 redaction (also Hindi digits) before the provider and in traces; blocked topics without the keyword; JSON-schema
-output; the refund agent end to end; all MCP tools.
+output; the refund agent end to end; all MCP tools; A/B routing splitting traffic and reporting both arms.
 
 ## How it fits together
 
@@ -67,6 +67,11 @@ Pages: `/` dashboard, `/traces`, `/prompts`, `/evals`, `/teams` (admin login), `
 Reading is open because traces are redacted. Every change needs the admin login.
 
 MCP: `claude mcp add --transport http tomato $URL/mcp`, then ask "which team spent the most yesterday?"
+
+A/B routing: on a team in `/teams`, pick a test model and a share of traffic. Requests that the policy routes
+(`"auto"`, a route or a policy name) go to the test model at that rate; a caller that names a model always gets it.
+Each trace records its arm, and the dashboard compares the arms on p50, p95, average cost, errors, cache hits and
+fallback. The test hook accepts it too: `POST /api/eval/team {"ab_model": "gemini-3.1-flash-lite", "ab_percent": 50}`.
 
 ## Run it
 

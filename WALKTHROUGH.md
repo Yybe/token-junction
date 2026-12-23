@@ -80,4 +80,9 @@ a wrong answer costs trust. Entries also expire (TTL per team, default 1 hour).
   Promoting updates one row in `live_prompts`.
 - **Can the refund agent be tricked?** It can be talked into *asking* for a refund. `issue_refund` checks age, amount and
   status in code and takes the amount from the database. The primary key on `refunds` blocks a second refund.
+- **How does A/B routing work?** `choose_ab_arm` in `gateway.py`, before the budget check. With the team's share it
+  moves the test model to the front of the candidate list (arm B); otherwise the policy order stands (arm A). Only the
+  first choice changes, so arm B keeps every fallback and the chaos tests still pass. The arm goes into the trace, and
+  `reports.ab_tests` groups live traces by arm. Online metrics = measured on real traffic, not on a dataset like evals.
+  It costs no extra provider calls, unlike shadow traffic (G3), which would double them on a free quota.
 - **Why do evals skip cache and fallback?** Otherwise a run for model A might measure model B or an old answer.
