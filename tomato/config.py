@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 REDIS_URL = os.environ.get("REDIS_URL", "")
+# Connections per service. The one-container build runs 5 services, and Supabase's free pooler allows about 15.
+DB_POOL_MAX = int(os.environ.get("DB_POOL_MAX", "5"))
 GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://gateway:8000/v1")
 EVAL_HOOKS = os.environ.get("EVAL_HOOKS") == "1"
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")

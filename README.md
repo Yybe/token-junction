@@ -64,10 +64,12 @@ cp .env.example .env      # fill in the Groq and Gemini keys, change the passwor
 docker compose up -d --build --wait
 ```
 
-**Free hosting (Render + Neon):** `tomato/all_in_one.py` runs all services in one process and `docker build .` packs it
-with Redis. Needed settings: `DATABASE_URL` (Neon's direct URL, not the `-pooler` one), `GROQ_API_KEY`, `GEMINI_API_KEY`,
-`ADMIN_PASSWORD`, `AGENT_API_KEY`, `EVALS_API_KEY`, `EVAL_HOOKS=1`. `./free-test.sh` tries it locally with a free host's
-limits (512 MB, 0.1 CPU): it used about 260 MB, started in 20 s and passed the contract tests.
+**Free hosting (Render + Supabase):** `tomato/all_in_one.py` runs all services in one process and `docker build .` packs it
+with Redis. `render.yaml` describes the Render web service. Needed settings: `DATABASE_URL` (Supabase session pooler,
+port 5432, ending in `?sslmode=require`), `DB_POOL_MAX=3`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `ADMIN_PASSWORD`,
+`AGENT_API_KEY`, `EVALS_API_KEY`, `EVAL_HOOKS=1`. The database uses its own login role `tomato` and pgvector in the
+`extensions` schema. Run locally with a free host's limits (512 MB, 0.1 CPU) against Supabase, it passed all 34 contract
+tests with real Groq and Gemini.
 
 ## Staying free
 

@@ -9,8 +9,10 @@ services:
     region: singapore
     healthCheckPath: /healthz
     envVars:
-      - key: DATABASE_URL # connection string from Neon
+      - key: DATABASE_URL # Supabase session pooler (port 5432), ending in ?sslmode=require
         sync: false
+      - key: DB_POOL_MAX # 5 services x 3 stays under the free pooler's limit
+        value: "3"
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY
