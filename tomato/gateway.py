@@ -51,8 +51,10 @@ class Call:
         self.streamed = body.get("stream") is True
         self.usage_in_stream = bool((body.get("stream_options") or {}).get("include_usage"))
         self.route = str(body.get("model") or "auto")
-        # A route name of this team has its own policy. Any other unknown name uses the team's policy.
-        self.policy = team["routes"].get(self.route, team["policy"])
+        # The caller may send one of the team's route names, or a policy name directly.
+        # Any other unknown name, like "auto", uses the team's default policy.
+        default = self.route if self.route in config.POLICIES else team["policy"]
+        self.policy = team["routes"].get(self.route, default)
         self.chaos = None
         if config.EVAL_HOOKS and headers.get("x-tomato-chaos", "").startswith("fail-provider="):
             self.chaos = headers["x-tomato-chaos"].split("=", 1)[1].strip()

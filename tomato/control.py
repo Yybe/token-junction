@@ -18,7 +18,6 @@ from . import breaker, config, db, limits, prompts, reports, seed, teams
 
 HERE = Path(__file__).parent
 templates = Jinja2Templates(HERE / "templates")
-POLICIES = ("cheapest", "fastest", "best")
 
 
 @asynccontextmanager
@@ -152,7 +151,7 @@ async def teams_page(request: Request, db=Depends(database)):
                        WHERE r.team_id = t.id) AS routes
         FROM teams t ORDER BY t.name LIKE 'eval-%', t.id DESC LIMIT 60""")
     listed = [{**dict(r), "spent": await limits.spent_this_month(r["id"])} for r in rows]
-    return page(request, "teams.html", teams=listed, policies=POLICIES, new_key=request.cookies.get("new_key"))
+    return page(request, "teams.html", teams=listed, policies=config.POLICIES, new_key=request.cookies.get("new_key"))
 
 
 @app.post("/teams", dependencies=[Depends(admin)])
@@ -167,7 +166,7 @@ async def create_team(name: str = Form(), rpm: int = Form(60), db=Depends(databa
 async def update_team(id: int, policy: str = Form(), budget_inr: str = Form(""), budget_tokens: str = Form(""),
                       blocked_topics: str = Form(""), cache_threshold: float = Form(ge=0, le=1),
                       cache_ttl_s: int = Form(ge=0), cache_enabled: bool = Form(False), db=Depends(database)):
-    if policy not in POLICIES:
+    if policy not in config.POLICIES:
         raise HTTPException(400, "unknown policy")
     topics = [t.strip() for t in blocked_topics.split(",") if t.strip()]
     await db.execute("UPDATE teams SET policy = $2, budget_inr = $3, budget_tokens = $4, blocked_topics = $5, "
@@ -181,7 +180,7 @@ async def update_team(id: int, policy: str = Form(), budget_inr: str = Form(""),
 async def set_route(id: int, name: str = Form(), policy: str = Form(), db=Depends(database)):
     if policy == "":
         await db.execute("DELETE FROM routes WHERE team_id = $1 AND name = $2", id, name.strip())
-    elif policy in POLICIES and name.strip():
+    elif policy in config.POLICIES and name.strip():
         await db.execute("INSERT INTO routes VALUES ($1, $2, $3) ON CONFLICT (team_id, name) "
                          "DO UPDATE SET policy = excluded.policy", id, name.strip(), policy)
     return back_to("/teams")

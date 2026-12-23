@@ -10,6 +10,7 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 AGENT_API_KEY = os.environ.get("AGENT_API_KEY", "")
 EVALS_API_KEY = os.environ.get("EVALS_API_KEY", "")
 USD_TO_INR = float(os.environ.get("USD_TO_INR", "92.8"))  # rate on 23 Dec 2026
+POLICIES = ("cheapest", "fastest", "best")
 MOCK = os.environ.get("PROVIDERS") == "mock"
 
 

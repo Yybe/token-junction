@@ -17,7 +17,7 @@
 </dl>
 
 <h2>Latency over time</h2>
-{% set top = [timeline | map(attribute="p95") | select | max(default=0), 100] | max %}
+{% set top = ((timeline | map(attribute="p95") | select | list) + [100]) | max %}
 {% set n = timeline | length %}
 <svg viewBox="0 0 1100 230" role="img" aria-label="p50 and p95 latency over the last {{ hours }} hours" style="width:100%">
 {% for share in (0, 0.5, 1) %}{% set y = 200 - share * 175 %}

@@ -166,3 +166,37 @@ def test_agent_answers_through_the_gateway_and_leaves_traces(http):
     time.sleep(1)
     traces = http.get("/api/traces", params={"group": result["run_id"]}).json()["traces"]
     assert len(traces) >= 2 and {t["team"] for t in traces} == {"refund-agent"}
+
+
+def test_every_page_renders(http):
+    for path in ("/", "/?hours=1", "/traces", "/prompts", "/evals", "/agent"):
+        assert http.get(path).status_code == 200, path
+    assert http.get("/teams").status_code == 401
+    assert http.get("/teams", auth=ADMIN).status_code == 200
+
+
+def test_admin_can_run_a_team_from_the_ui(http, chat):
+    """Create a team, give it a route and a token budget, then revoke its key."""
+    name = f"ui-{uuid.uuid4().hex[:6]}"
+    created = http.post("/teams", auth=ADMIN, data={"name": name, "rpm": 60})
+    key = created.cookies["new_key"]
+    page = http.get("/teams", auth=ADMIN, cookies={"new_key": key}).text
+    assert key in page
+    section = page.split(f">{name}</h2>")[1]
+    team_id = section.split('action="/teams/')[1].split('"')[0]
+    key_id = section.split('action="/keys/')[1].split("/")[0]
+    http.post(f"/teams/{team_id}/routes", auth=ADMIN, data={"name": "support-chat", "policy": "best"})
+    http.post(f"/teams/{team_id}", auth=ADMIN, data={"policy": "cheapest", "budget_tokens": "1",
+                                                     "cache_threshold": "0.9", "cache_ttl_s": "60"})
+    headers = {"Authorization": f"Bearer {key}"}
+    first = chat(headers, "hi", model="support-chat")
+    assert first.headers["x-tomato-model"] == "mock-best"
+    assert chat(headers, "hi again").json()["error"]["code"] == "budget_exceeded"
+    http.post(f"/keys/{key_id}/revoke", auth=ADMIN)
+    time.sleep(5.5)  # the gateway remembers keys for 5 s
+    assert chat(headers, "hi").status_code == 401
+
+
+def test_other_websites_cannot_post_admin_forms(http):
+    response = http.post("/teams", auth=ADMIN, data={"name": "x"}, headers={"Origin": "https://evil.example"})
+    assert response.status_code == 403
