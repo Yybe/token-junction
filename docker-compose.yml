@@ -30,7 +30,8 @@ services:
 
   gateway:
     <<: *app
-    command: uvicorn tomato.gateway:app --host 0.0.0.0 --port 8000 --no-access-log
+    # Python runs one core per process. Workers share nothing in memory; limits and breakers live in Redis.
+    command: uvicorn tomato.gateway:app --host 0.0.0.0 --port 8000 --no-access-log --workers ${GATEWAY_WORKERS:-2}
     depends_on: &needs-schema
       control-plane: { condition: service_healthy }
 

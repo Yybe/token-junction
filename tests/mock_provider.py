@@ -1,6 +1,7 @@
 """A fake OpenAI-compatible provider. Its answers depend only on the request, so tests are repeatable.
 
 Special words in the last user message change the behaviour:
+  LONGSTREAM streams 100 words, 15 ms apart, like a real model writing a paragraph
   DIE        the stream breaks after two chunks
   GOOD:{..}  in JSON mode, first answer is broken; the repair call gets the JSON after GOOD:
 Model names do too: mock-limited always returns 429, mock-broken always returns 500.
@@ -46,6 +47,8 @@ def answer(body):
     if "refund decisions" in system:
         # Lets the eval test see a difference between prompt versions.
         return ("deny" if "7 days" in system else "approve"), None
+    if "LONGSTREAM" in user:
+        return " ".join(["word"] * 100), None
     return f"You said: {user}", None
 
 
@@ -86,7 +89,7 @@ async def chat(provider: str, request: Request):
                 if n == 2 and "DIE" in content:
                     raise RuntimeError("provider died mid-stream")
                 yield event({"role": "assistant", "content": word + " "})
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0.015)
         yield event({}, finish)
         yield "data: " + json.dumps({**base, "object": "chat.completion.chunk", "choices": [], "usage": usage}) + "\n\n"
         yield "data: [DONE]\n\n"
