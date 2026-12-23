@@ -1,0 +1,95 @@
+"""Chooses which models to try and in what order, then tries them until one works."""
+import asyncio
+import random
+import time
+
+from . import breaker
+from .config import MODELS
+from .db import redis
+from .providers import ProviderError
+
+TRIES_PER_MODEL = 2
+BACKOFF_S = 0.2
+DEFAULT_COOLDOWN_S = 10
+
+
+async def candidates(requested, policy):
+    """All models, best choice first. A model asked for by name goes first, the rest are its fallbacks."""
+    if policy == "cheapest":
+        ordered = sorted(MODELS.values(), key=lambda m: m.usd_in + m.usd_out)
+    elif policy == "best":
+        ordered = sorted(MODELS.values(), key=lambda m: -m.quality)
+    else:  # fastest: measured latency, or the catalog guess for models without traffic yet
+        measured = await redis.hgetall("latency_ms")
+        ordered = sorted(MODELS.values(), key=lambda m: float(measured.get(m.name, m.typical_ms)))
+    if requested in MODELS:
+        ordered.sort(key=lambda m: m.name != requested)  # stable sort keeps the policy order for the rest
+    return ordered
+
+
+async def remember_latency(model, ms):
+    """Moving average: one slow call nudges the ranking, it does not flip it."""
+    old = await redis.hget("latency_ms", model.name)
+    await redis.hset("latency_ms", model.name, ms if old is None else 0.8 * float(old) + 0.2 * ms)
+
+
+async def call(models, send, team_id, chaos_provider, attempts):
+    """Runs send(model) on each model until one succeeds. Returns (model, result).
+
+    attempts is a list we append to, so the trace shows everything that was tried.
+    """
+    down = set()  # providers that already failed hard during this request
+    skipped = []
+    last_error = ProviderError(503, "no provider available")
+
+    for forced, group in ((False, models), (True, skipped)):
+        # Second round: only models we skipped. If nothing else worked, a doubtful one beats giving up.
+        for model in group:
+            if model.provider in down:
+                continue
+            # Test chaos must not open the breaker for real traffic, so it gets its own scope per team.
+            chaos = model.provider == chaos_provider
+            scope = f"chaos-{team_id}:{model.provider}" if chaos else model.provider
+            if not forced:
+                reason = None
+                if await redis.exists(f"cooldown:{model.name}"):
+                    reason = "cooldown"
+                elif not await breaker.allow(scope):
+                    reason = "breaker open"
+                if reason:
+                    attempts.append({"model": model.name, "provider": model.provider, "skipped": reason})
+                    skipped.append(model)
+                    continue
+
+            for n in range(TRIES_PER_MODEL):
+                started = time.perf_counter()
+                try:
+                    if chaos:
+                        raise ProviderError(503, "chaos: simulated outage")
+                    result = await send(model)
+                except ProviderError as error:
+                    last_error = error
+                    attempts.append({"model": model.name, "provider": model.provider, "status": error.status,
+                                     "error": str(error)[:200], "ms": round((time.perf_counter() - started) * 1000)})
+                    if error.rate_limited:
+                        # Full, not broken: rest this one model and move on without blaming the provider.
+                        wait = min(error.retry_after or DEFAULT_COOLDOWN_S, 3600)
+                        await redis.set(f"cooldown:{model.name}", 1, px=max(int(wait * 1000), 1000))
+                        break
+                    if error.our_request_is_bad:
+                        break  # retrying is pointless, but another provider may accept it
+                    await breaker.record_failure(scope)
+                    # A timeout already cost the caller 30 s, so it is not worth a second try here.
+                    if n + 1 < TRIES_PER_MODEL and error.status != 504:
+                        # Random jitter so that many clients do not retry at the same instant.
+                        await asyncio.sleep(BACKOFF_S * 2 ** n * random.uniform(0.5, 1.5))
+                    else:
+                        down.add(model.provider)
+                        break
+                else:
+                    ms = (time.perf_counter() - started) * 1000
+                    attempts.append({"model": model.name, "provider": model.provider, "status": 200, "ms": round(ms)})
+                    await breaker.record_success(scope)
+                    await remember_latency(model, ms)
+                    return model, result
+    raise last_error

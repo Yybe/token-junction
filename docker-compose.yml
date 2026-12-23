@@ -1,0 +1,87 @@
+# Shared settings for every Python service: same image, same env, different command.
+x-app: &app
+  image: tomato-app
+  build: .
+  restart: unless-stopped
+  environment: &env
+    DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD}@postgres:5432/tomato
+    REDIS_URL: redis://redis:6379/0
+    GATEWAY_URL: http://gateway:8000/v1
+    PROVIDERS: ${PROVIDERS:-real}
+    CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    EVAL_HOOKS: ${EVAL_HOOKS:-0}
+    ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    AGENT_API_KEY: ${AGENT_API_KEY}
+    EVALS_API_KEY: ${EVALS_API_KEY}
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-http://localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [gateway, control-plane, refund-agent]
+
+  gateway:
+    <<: *app
+    command: uvicorn tomato.gateway:app --host 0.0.0.0 --port 8000 --no-access-log
+    depends_on: &needs-schema
+      control-plane: { condition: service_healthy }
+
+  control-plane:
+    <<: *app
+    command: uvicorn tomato.control:app --host 0.0.0.0 --port 8000 --no-access-log
+    # Creates the tables on startup, so the other services wait until it is healthy.
+    healthcheck:
+      test: python -c "import urllib.request as u; u.urlopen('http://localhost:8000/healthz')"
+      interval: 3s
+      retries: 20
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  trace-worker:
+    <<: *app
+    command: python -m tomato.trace_worker
+    depends_on: *needs-schema
+
+  eval-worker:
+    <<: *app
+    command: python -m tomato.eval_worker
+    depends_on: *needs-schema
+
+  refund-agent:
+    <<: *app
+    command: uvicorn tomato.agent:app --host 0.0.0.0 --port 8000 --no-access-log
+    depends_on: *needs-schema
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: pg_isready -U tomato
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Append-only file: a Redis restart must not forget spend counters or queued traces.
+    command: redis-server --appendonly yes
+    volumes: [redis:/data]
+    healthcheck:
+      test: redis-cli ping
+      interval: 2s
+      retries: 30
+
+volumes: { pg: {}, redis: {}, caddy: {} }

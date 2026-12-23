@@ -1,0 +1,168 @@
+"""Behaviour we can only check against the mock providers and a known admin password."""
+import json
+import time
+import uuid
+
+from .test_contract import text_of, unique
+
+
+def trace_of(http, response):
+    """Traces arrive a moment later, because they are written asynchronously."""
+    for _ in range(40):
+        found = http.get(f"/api/traces/{response.headers['x-tomato-request-id']}")
+        if found.status_code == 200:
+            return found.json()
+        time.sleep(0.1)
+    raise AssertionError("trace never arrived")
+
+
+# --- M2 routing ---
+
+def test_real_429_falls_back_without_retrying(http, new_team, chat):
+    response = chat(new_team(), unique("hi"), model="mock-limited")
+    assert response.status_code == 200
+    first = trace_of(http, response)["attempts"][0]
+    assert first["model"] == "mock-limited" and (first.get("status") == 429 or first.get("skipped") == "cooldown")
+    assert response.headers["x-tomato-fallback"] == "true"
+
+
+def test_500_is_retried_then_falls_back(http, new_team, chat):
+    trace = trace_of(http, chat(new_team(), unique("hi"), {"X-Tomato-Chaos": "fail-provider=mock-a"}))
+    assert [a.get("status") for a in trace["attempts"]] == [503, 503, 200]
+    assert trace["fallback"] is True
+
+
+def test_breaker_opens_for_chaos_but_only_for_that_team(http, new_team, chat):
+    team = new_team()
+    chaos = {"X-Tomato-Chaos": "fail-provider=mock-a"}
+    for _ in range(3):
+        chat(team, unique("hi"), chaos)
+    trace = trace_of(http, chat(team, unique("hi"), chaos))
+    assert trace["attempts"][0] == {"model": "mock-cheap", "provider": "mock-a", "skipped": "breaker open"}
+    assert chat(new_team(), unique("hi")).headers["x-tomato-provider"] == "mock-a"
+
+
+def test_policies_choose_different_models(http, new_team, chat):
+    team = new_team()
+    picked = {policy: chat(team, unique("hi"), model=policy).headers["x-tomato-model"]
+              for policy in ("cheapest", "best")}
+    assert picked == {"cheapest": "mock-cheap", "best": "mock-best"}
+
+
+def test_provider_dying_mid_stream_ends_with_an_error_event(new_team, chat):
+    response = chat(new_team(), unique("please DIE"), stream=True)
+    last = [line for line in response.text.splitlines() if line.startswith("data: ")][-1]
+    assert json.loads(last[6:])["error"]["code"] == "stream_interrupted"
+
+
+# --- M3 budgets ---
+
+def test_usage_matches_provider_counts_and_price(http, new_team, chat):
+    response = chat(new_team(), "one two three four five", model="mock-cheap")
+    usage = response.json()["usage"]
+    assert (usage["prompt_tokens"], usage["completion_tokens"]) == (5, 7)  # the mock counts words
+    trace = trace_of(http, response)
+    assert (trace["prompt_tokens"], trace["completion_tokens"]) == (5, 7)
+    assert abs(trace["cost_inr"] - (5 * 0.1 + 7 * 0.2) / 1e6 * 92.8) < 1e-9
+
+
+def test_zero_means_blocked(new_team, chat):
+    assert chat(new_team(budget_inr=0), "hi").status_code == 429
+    assert chat(new_team(rpm=0), "hi").status_code == 429
+
+
+# --- M5 guardrails ---
+
+def test_traces_hold_no_pii(http, new_team, chat):
+    trace = trace_of(http, chat(new_team(), "I am 9876543210, a@b.co"))
+    assert trace["request_text"] == "I am [PHONE], [EMAIL]"
+    assert "9876543210" not in json.dumps(trace)
+
+
+def test_schema_is_repaired_once_and_both_calls_are_charged(http, new_team, chat):
+    body = {"response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {
+        "type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}}}}
+    good = chat(new_team(), 'GOOD:{"ok": true}', **body)
+    assert json.loads(text_of(good)) == {"ok": True}
+    trace = trace_of(http, good)
+    assert trace["repaired"] is True and len(trace["attempts"]) == 2
+    bad = chat(new_team(), "never valid", **body)
+    assert bad.status_code == 502 and bad.json()["error"]["code"] == "schema_validation_failed"
+
+
+def test_schema_works_with_streaming(new_team, chat):
+    response = chat(new_team(), 'GOOD:{"ok": true}', stream=True, response_format={"type": "json_object"})
+    first = json.loads(response.text.splitlines()[0][6:])
+    assert json.loads(first["choices"][0]["delta"]["content"]) == {"ok": True}
+
+
+# --- M4 cache ---
+
+def test_requests_with_pii_are_never_cached(new_team, chat):
+    team = new_team()
+    chat(team, "Order status for 9876543210")
+    time.sleep(0.5)
+    assert chat(team, "Order status for 9123456780").headers["x-tomato-cache"] == "miss"
+
+
+def test_cache_respects_system_prompt_and_streams(new_team, chat):
+    team = new_team()
+    def ask(system, **body):
+        return chat(team, [{"role": "system", "content": system}, {"role": "user", "content": "Who are you?"}], **body)
+    ask("You are a pirate")
+    time.sleep(0.5)
+    assert ask("You are a chef").headers["x-tomato-cache"] == "miss"
+    hit = ask("You are a pirate", stream=True)
+    assert hit.headers["x-tomato-cache"] == "hit" and hit.text.endswith("data: [DONE]\n\n")
+
+
+# --- M6 prompts and evals ---
+
+ADMIN = ("admin", "test-admin")
+
+
+def test_promote_changes_the_live_prompt_without_deploy(http, new_team, chat):
+    team, name = new_team(), f"greeter-{uuid.uuid4().hex[:6]}"
+    for template in ("Greet {{who}} politely", "Greet {{who}} rudely"):
+        assert http.post("/api/prompts", auth=ADMIN, json={"name": name, "template": template}).status_code == 200
+    ask = lambda: trace_of(http, chat(team, unique("hi"), prompt={"name": name, "variables": {"who": "Asha"}}))
+    assert ask()["prompt_ref"] == f"{name}@1"
+    assert http.post(f"/api/prompts/{name}/promote", json={"version": 2}).status_code == 401
+    assert http.post(f"/api/prompts/{name}/promote", auth=ADMIN, json={"version": 2}).status_code == 200
+    assert ask()["prompt_ref"] == f"{name}@2"
+    missing = chat(team, "hi", prompt={"name": name})
+    assert missing.status_code == 400 and "who" in missing.json()["error"]["message"]
+
+
+def test_eval_run_compares_two_versions_on_two_models(http):
+    run = http.post("/api/evals", auth=ADMIN, json={
+        "prompt_name": "refund-decision", "versions": [1, 2], "models": ["mock-cheap", "mock-fast"],
+        "dataset": "refund-decisions"}).json()
+    for _ in range(100):
+        report = http.get(f"/api/evals/{run['id']}").json()
+        if report["status"] in ("done", "failed"):
+            break
+        time.sleep(0.3)
+    assert report["status"] == "done", report
+    cells = {(c["version"], c["model"]) for c in report["summary"]}
+    assert cells == {(v, m) for v in (1, 2) for m in ("mock-cheap", "mock-fast")}
+    assert all(0 <= c["accuracy"] <= 1 and c["avg_latency_ms"] > 0 and c["cost_inr"] > 0 for c in report["summary"])
+
+
+# --- M7 dashboard, M8 agent ---
+
+def test_dashboard_shows_the_numbers_we_promise(http, new_team, chat):
+    trace_of(http, chat(new_team(), unique("hi")))
+    stats = http.get("/api/stats").json()
+    assert {"p50_ms", "p95_ms", "error_rate", "cache_hit_rate", "spend_by_team"} <= stats.keys()
+    page = http.get("/")
+    assert page.status_code == 200 and "p95" in page.text
+
+
+def test_agent_answers_through_the_gateway_and_leaves_traces(http):
+    result = http.post("/agent/run", json={"message": "My order TOM-1001 arrived cold, I want a refund"}).json()
+    assert result["reply"]
+    assert result["steps"][0]["tool"] == "get_order"
+    time.sleep(1)
+    traces = http.get("/api/traces", params={"group": result["run_id"]}).json()["traces"]
+    assert len(traces) >= 2 and {t["team"] for t in traces} == {"refund-agent"}

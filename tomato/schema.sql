@@ -1,0 +1,134 @@
+-- Applied by the control plane on every start, so every statement must be safe to repeat.
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE IF NOT EXISTS teams (
+    id              serial PRIMARY KEY,
+    name            text UNIQUE NOT NULL,
+    policy          text NOT NULL DEFAULT 'cheapest' CHECK (policy IN ('cheapest', 'fastest', 'best')),
+    budget_inr      double precision,  -- per calendar month (UTC); NULL = no limit, 0 = blocked
+    budget_tokens   bigint,
+    blocked_topics  text[] NOT NULL DEFAULT '{}',
+    cache_enabled   boolean NOT NULL DEFAULT true,
+    cache_threshold double precision NOT NULL DEFAULT 0.90,
+    cache_ttl_s     int NOT NULL DEFAULT 3600,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- Only the hash is stored: a database leak must not leak usable keys.
+CREATE TABLE IF NOT EXISTS api_keys (
+    id         serial PRIMARY KEY,
+    team_id    int NOT NULL REFERENCES teams ON DELETE CASCADE,
+    key_hash   text UNIQUE NOT NULL,
+    prefix     text NOT NULL,
+    rpm        int NOT NULL DEFAULT 600,
+    revoked    boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- A route is a name a team can send as "model", with its own policy. Example: support-chat -> fastest.
+CREATE TABLE IF NOT EXISTS routes (
+    team_id int NOT NULL REFERENCES teams ON DELETE CASCADE,
+    name    text NOT NULL,
+    policy  text NOT NULL CHECK (policy IN ('cheapest', 'fastest', 'best')),
+    PRIMARY KEY (team_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS cache_entries (
+    id         bigserial PRIMARY KEY,
+    team_id    int NOT NULL REFERENCES teams ON DELETE CASCADE,
+    scope      text NOT NULL,  -- hash of everything in the request except the last question
+    question   text NOT NULL,
+    embedding  vector(384) NOT NULL,
+    response   jsonb NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+-- Team + scope leaves few rows, so we compare them all exactly. No approximate vector index needed.
+CREATE INDEX IF NOT EXISTS cache_lookup ON cache_entries (team_id, scope);
+
+CREATE TABLE IF NOT EXISTS traces (
+    id                uuid PRIMARY KEY,
+    ts                timestamptz NOT NULL,
+    team_id           int NOT NULL,
+    trace_group       text,  -- ties the calls of one agent run together
+    route             text NOT NULL,  -- the model name the caller sent
+    policy            text,
+    provider          text,
+    model             text,
+    prompt_ref        text,  -- e.g. refund-agent@2
+    status            int NOT NULL,
+    error             text,
+    prompt_tokens     int NOT NULL DEFAULT 0,
+    completion_tokens int NOT NULL DEFAULT 0,
+    cost_inr          double precision NOT NULL DEFAULT 0,
+    latency_ms        double precision NOT NULL,
+    provider_ms       double precision NOT NULL DEFAULT 0,
+    streamed          boolean NOT NULL DEFAULT false,
+    cache_hit         boolean NOT NULL DEFAULT false,
+    fallback          boolean NOT NULL DEFAULT false,
+    repaired          boolean NOT NULL DEFAULT false,
+    attempts          jsonb NOT NULL DEFAULT '[]',
+    request_text      text,  -- already redacted
+    response_text     text   -- already redacted
+);
+CREATE INDEX IF NOT EXISTS traces_ts ON traces (ts DESC);
+CREATE INDEX IF NOT EXISTS traces_team_ts ON traces (team_id, ts DESC);
+CREATE INDEX IF NOT EXISTS traces_group ON traces (trace_group);
+
+CREATE TABLE IF NOT EXISTS prompts (
+    name       text NOT NULL,
+    version    int NOT NULL,
+    template   text NOT NULL,  -- uses {{variable}}
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (name, version)
+);
+-- Which version is live. Promoting is an UPDATE of this one row.
+CREATE TABLE IF NOT EXISTS live_prompts (
+    name        text PRIMARY KEY,
+    version     int NOT NULL,
+    promoted_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (name, version) REFERENCES prompts (name, version)
+);
+
+CREATE TABLE IF NOT EXISTS datasets (
+    name  text PRIMARY KEY,
+    items jsonb NOT NULL  -- [{"variables": {}, "input": "...", "expected": "..."}]
+);
+CREATE TABLE IF NOT EXISTS eval_runs (
+    id          serial PRIMARY KEY,
+    prompt_name text NOT NULL,
+    versions    int[] NOT NULL,
+    models      text[] NOT NULL,
+    dataset     text NOT NULL REFERENCES datasets,
+    status      text NOT NULL DEFAULT 'queued',  -- queued, running, done, failed
+    error       text,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    finished_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS eval_results (
+    run_id     int NOT NULL REFERENCES eval_runs ON DELETE CASCADE,
+    version    int NOT NULL,
+    model      text NOT NULL,
+    item       int NOT NULL,
+    output     text,
+    correct    boolean NOT NULL,
+    latency_ms double precision NOT NULL,
+    cost_inr   double precision NOT NULL,
+    error      text,
+    PRIMARY KEY (run_id, version, model, item)
+);
+
+-- Mock data for the refund agent.
+CREATE TABLE IF NOT EXISTS orders (
+    id           text PRIMARY KEY,
+    item         text NOT NULL,
+    amount_inr   int NOT NULL,
+    status       text NOT NULL,  -- delivered, in_transit, cancelled
+    delivered_at timestamptz,
+    issue        text
+);
+CREATE TABLE IF NOT EXISTS refunds (
+    order_id   text PRIMARY KEY REFERENCES orders,  -- primary key = an order can be refunded only once
+    amount_inr int NOT NULL,
+    reason     text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
