@@ -7,7 +7,9 @@ import httpx
 from .config import PROVIDERS
 
 # connect fast or give up; read = longest silence we accept between two pieces of a response
-TIMEOUT = httpx.Timeout(30, connect=3)
+TIMEOUT = httpx.Timeout(15, connect=3)
+# A stream sends its first piece early. Gemini sometimes stalls (we saw over 15 s), so give up on it sooner.
+STREAM_TIMEOUT = httpx.Timeout(10, connect=3)
 client = httpx.AsyncClient(timeout=TIMEOUT, limits=httpx.Limits(max_connections=500, max_keepalive_connections=100))
 
 # Only fields every provider understands. Unknown fields make some providers return 400.
@@ -55,9 +57,9 @@ def clean_message(message, provider):
     return message
 
 
-def request_for(model, payload):
+def request_for(model, payload, timeout=TIMEOUT):
     provider = PROVIDERS[model.provider]
-    return client.build_request("POST", f"{provider.base_url}/chat/completions", json=payload,
+    return client.build_request("POST", f"{provider.base_url}/chat/completions", json=payload, timeout=timeout,
                                 headers={"Authorization": f"Bearer {provider.api_key}"})
 
 
@@ -87,7 +89,7 @@ async def stream(model, body):
     payload = {**build_payload(model, body), "stream": True, "stream_options": {"include_usage": True}}
     response = None
     try:
-        response = await client.send(request_for(model, payload), stream=True)
+        response = await client.send(request_for(model, payload, STREAM_TIMEOUT), stream=True)
         if response.status_code != 200:
             await response.aread()
         raise_for_status(response)

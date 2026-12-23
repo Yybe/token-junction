@@ -193,7 +193,8 @@ async def handle(call, body):
                         "x-ratelimit-remaining-requests": "0"})
 
     # 2. Budget. Before the cache on purpose: an exhausted team is blocked, whatever it asks.
-    models = await router.candidates(call.route, call.policy)
+    models = await router.candidates(call.route, call.policy,
+                                     body.get("max_tokens") or body.get("max_completion_tokens"))
     if call.pinned:
         models = models[:1]
     size = len(json.dumps(body["messages"]))

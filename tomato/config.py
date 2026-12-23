@@ -30,6 +30,10 @@ class Model:
     quality: int    # our own ranking for the "best" policy, higher is better
     typical_ms: int  # used by the "fastest" policy until we have measured latency
     extra: dict = field(default_factory=dict)  # provider-specific request fields
+    thinks: bool = False  # always spends some output tokens on thinking before it answers
+    # Our own caps, at or below the provider's free tier. We stop calling before the provider would have to.
+    per_minute: int = 10
+    per_day: int = 95
 
     def cost_inr(self, prompt_tokens, completion_tokens):
         usd = (prompt_tokens * self.usd_in + completion_tokens * self.usd_out) / 1_000_000
@@ -40,27 +44,31 @@ class Model:
 if MOCK:
     _mock = "http://mock-provider:8000"
     _providers = [Provider(n, f"{_mock}/{n}", "x") for n in ("mock-a", "mock-b", "mock-c")]
+    _many = {"per_minute": 10**6, "per_day": 10**6}
     _models = [
-        Model("mock-cheap", "mock-a", 0.1, 0.2, 1, 300),
-        Model("mock-fast", "mock-b", 0.5, 1.0, 2, 50),
-        Model("mock-best", "mock-b", 5.0, 10.0, 9, 500),
-        Model("mock-limited", "mock-c", 90, 90, 0, 9000),  # always 429
-        Model("mock-broken", "mock-c", 99, 99, 0, 9999),   # always 500
+        Model("mock-cheap", "mock-a", 0.1, 0.2, 1, 300, thinks=True, **_many),
+        Model("mock-fast", "mock-b", 0.5, 1.0, 2, 50, **_many),
+        Model("mock-best", "mock-b", 5.0, 10.0, 9, 500, **_many),
+        Model("mock-tiny", "mock-c", 80, 80, 0, 9000, per_day=2),
+        Model("mock-limited", "mock-c", 90, 90, 0, 9000, **_many),  # always 429
+        Model("mock-broken", "mock-c", 99, 99, 0, 9999, **_many),   # always 500
     ]
 else:
     _providers = [
-        Provider("cerebras", "https://api.cerebras.ai/v1", os.environ.get("CEREBRAS_API_KEY", "")),
+        Provider("groq", "https://api.groq.com/openai/v1", os.environ.get("GROQ_API_KEY", "")),
         Provider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
                  os.environ.get("GEMINI_API_KEY", "")),
-        Provider("groq", "https://api.groq.com/openai/v1", os.environ.get("GROQ_API_KEY", "")),
     ]
+    # Prices are the paid list prices (Dec 2026). We pay nothing on the free tiers, but budgets need a real price.
+    # Groq publishes its free limits: 10 per minute and 100 per day per model. Google shows them only in AI Studio,
+    # so the Gemini caps are cautious guesses. If they are too high, Gemini answers 429 and we fall back.
+    _gemini = {"extra": {"reasoning_effort": "minimal"}, "per_minute": 12, "per_day": 400}
     _models = [
-        Model("qwen-3.8-27b", "cerebras", 0.99, 1.49, 6, 300, {"reasoning_effort": "none"}),
-        Model("gemini-3.1-flash-lite", "gemini", 0.25, 1.50, 5, 700, {"reasoning_effort": "minimal"}),
-        Model("gemini-3.5-flash-lite", "gemini", 0.30, 2.50, 7, 700, {"reasoning_effort": "minimal"}),
-        Model("gemini-3.8-flash", "gemini", 0.75, 3.75, 9, 1500, {"reasoning_effort": "low"}),
-        Model("openai/gpt-oss-20b", "groq", 0.17, 0.36, 4, 400, {"reasoning_effort": "low"}),
-        Model("openai/gpt-oss-120b", "groq", 0.33, 0.71, 8, 500, {"reasoning_effort": "low"}),
+        Model("openai/gpt-oss-20b", "groq", 0.17, 0.36, 4, 500, {"reasoning_effort": "low"}, thinks=True),
+        Model("openai/gpt-oss-120b", "groq", 0.33, 0.71, 8, 600, {"reasoning_effort": "low"}, thinks=True),
+        Model("qwen/qwen3.8-27b", "groq", 0.80, 4.00, 7, 450, {"reasoning_effort": "none"}),
+        Model("gemini-3.1-flash-lite", "gemini", 0.25, 1.50, 5, 700, **_gemini),
+        Model("gemini-3.5-flash-lite", "gemini", 0.30, 2.50, 6, 2000, **_gemini),
     ]
 
 # A provider without a key does not exist as far as routing is concerned.

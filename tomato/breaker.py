@@ -10,7 +10,7 @@ from .db import redis
 FAILURES_TO_OPEN = 5
 FAILURE_WINDOW_S = 60
 OPEN_S = 30
-PROBE_S = 35  # a little longer than the provider timeout, so only one probe runs at a time
+PROBE_S = 20  # a little longer than the provider timeout, so only one probe runs at a time
 
 
 def keys(scope):

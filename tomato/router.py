@@ -3,7 +3,7 @@ import asyncio
 import random
 import time
 
-from . import breaker
+from . import breaker, limits
 from .config import MODELS
 from .db import redis
 from .providers import ProviderError
@@ -11,9 +11,10 @@ from .providers import ProviderError
 TRIES_PER_MODEL = 2
 BACKOFF_S = 0.2
 DEFAULT_COOLDOWN_S = 10
+SMALL_ANSWER = 200  # below this many tokens, a model that thinks first may have none left for the answer
 
 
-async def candidates(requested, policy):
+async def candidates(requested, policy, max_tokens=None):
     """All models, best choice first. A model asked for by name goes first, the rest are its fallbacks."""
     if policy == "cheapest":
         ordered = sorted(MODELS.values(), key=lambda m: m.usd_in + m.usd_out)
@@ -22,6 +23,8 @@ async def candidates(requested, policy):
     else:  # fastest: measured latency, or the catalog guess for models without traffic yet
         measured = await redis.hgetall("latency_ms")
         ordered = sorted(MODELS.values(), key=lambda m: float(measured.get(m.name, m.typical_ms)))
+    if max_tokens and max_tokens < SMALL_ANSWER:
+        ordered.sort(key=lambda m: m.thinks)
     if requested in MODELS:
         ordered.sort(key=lambda m: m.name != requested)  # stable sort keeps the policy order for the rest
     return ordered
@@ -44,6 +47,7 @@ async def call(models, send, team_id, chaos_provider, attempts):
 
     for forced, group in ((False, models), (True, skipped)):
         # Second round: only models we skipped. If nothing else worked, a doubtful one beats giving up.
+        # The free quota is checked in both rounds: running over it is never worth it.
         for model in group:
             if model.provider in down:
                 continue
@@ -62,6 +66,10 @@ async def call(models, send, team_id, chaos_provider, attempts):
                     continue
 
             for n in range(TRIES_PER_MODEL):
+                # Simulated failures reach no provider, so they use no quota. Real retries do.
+                if not chaos and not await limits.take_model_quota(model):
+                    attempts.append({"model": model.name, "provider": model.provider, "skipped": "free quota used"})
+                    break
                 started = time.perf_counter()
                 try:
                     if chaos:
@@ -79,7 +87,7 @@ async def call(models, send, team_id, chaos_provider, attempts):
                     if error.our_request_is_bad:
                         break  # retrying is pointless, but another provider may accept it
                     await breaker.record_failure(scope)
-                    # A timeout already cost the caller 30 s, so it is not worth a second try here.
+                    # A timeout already cost the caller 15 s, so it is not worth a second try here.
                     if n + 1 < TRIES_PER_MODEL and error.status != 504:
                         # Random jitter so that many clients do not retry at the same instant.
                         await asyncio.sleep(BACKOFF_S * 2 ** n * random.uniform(0.5, 1.5))

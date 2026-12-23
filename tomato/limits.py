@@ -46,6 +46,20 @@ async def take_request_slot(key_id, rpm, request_id):
     return False, 0, max(1, -(-(int(float(value)) + 60000 - now) // 1000))  # rounded up
 
 
+async def take_model_quota(model):
+    """Counts one real provider call. False if the model used up our cap for this minute or day (UTC)."""
+    now = datetime.now(timezone.utc)
+    # Minute first: a call refused here must not eat into the day.
+    for cap, period, ttl in ((model.per_minute, f"{now:%Y-%m-%dT%H:%M}", 120), (model.per_day, f"{now:%Y-%m-%d}", 172800)):
+        async with redis.pipeline() as pipe:
+            pipe.incr(f"quota:{model.name}:{period}")
+            pipe.expire(f"quota:{model.name}:{period}", ttl)
+            used, _ = await pipe.execute()
+        if used > cap:
+            return False
+    return True
+
+
 def month_start():
     return datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 

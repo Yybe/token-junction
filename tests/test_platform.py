@@ -220,3 +220,27 @@ def test_mcp_server_answers_who_spent_the_most(http, new_team, chat):
     names, report = asyncio.run(ask())
     assert {"spend_by_team", "gateway_health", "recent_problems"} <= names
     assert report["teams"][0]["spend_inr"] > 0
+
+
+# --- Free-tier caps ---
+
+def test_model_over_its_free_quota_is_skipped_not_called(http, new_team, chat):
+    """mock-tiny may be called twice a day. The third request must go elsewhere."""
+    team = new_team()
+    traces = [trace_of(http, chat(team, unique("hi"), model="mock-tiny")) for _ in range(3)]
+    assert traces[-1]["attempts"][0] == {"model": "mock-tiny", "provider": "mock-c", "skipped": "free quota used"}
+    assert traces[-1]["model"] != "mock-tiny"
+
+
+def test_exhausted_quota_is_never_overrun_even_as_last_resort(http, new_team, chat):
+    team = new_team()
+    pinned = {"X-Tomato-No-Fallback": "1"}
+    for _ in range(3):
+        response = chat(team, unique("hi"), pinned, model="mock-tiny")
+    assert response.status_code == 503
+
+
+def test_small_max_tokens_avoids_models_that_think_first(new_team, chat):
+    team = new_team()
+    assert chat(team, unique("hi"), max_tokens=10).headers["x-tomato-model"] != "mock-cheap"
+    assert chat(team, unique("hi")).headers["x-tomato-model"] == "mock-cheap"
