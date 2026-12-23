@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% block title %}Refund agent{% endblock %}
+{% block main %}
+<h1>Refund agent</h1>
+<p>A small support agent that reaches LLMs only through the gateway. It picks the tools, but the refund rules are enforced in code: within 7 days of delivery, once per order, and up to ₹1000 without a human.</p>
+<form id="ask"><label>Message from the customer <textarea name="message" required maxlength="2000">Hi, my order TOM-1001 arrived cold. I want a refund. Call me on 9876543210.</textarea></label><p><button>Ask the agent</button></p></form>
+<div id="out" aria-live="polite"></div>
+<h2>Mock orders</h2>
+<div class="scroll"><table><tr><th>Order</th><th>Item</th><th class="num">Amount</th><th>Status</th><th></th></tr>
+{% for o in orders %}<tr><td>{{ o.id }}</td><td>{{ o.item }}</td><td class="num">₹{{ o.amount_inr }}</td><td>{% if o.status == "delivered" %}delivered {{ o.delivered_days_ago }} days ago{% else %}in transit{% endif %}</td><td>{% if o.refunded %}<span class="tag">refunded</span>{% endif %}</td></tr>{% endfor %}</table></div>
+<p style="margin-top:14px"><button class="quiet" id="reset">Undo all mock refunds</button></p>
+<script>
+const out = document.getElementById("out");
+// textContent everywhere: model output must never be treated as HTML.
+const add = (tag, text) => out.appendChild(Object.assign(document.createElement(tag), {textContent: text}));
+document.getElementById("ask").onsubmit = async (event) => {
+  event.preventDefault();
+  out.replaceChildren(); add("p", "Working on it…");
+  const response = await fetch("/agent/run", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({message: event.target.message.value})});
+  const run = await response.json();
+  out.replaceChildren();
+  if (!response.ok) { add("p", "The agent could not answer: " + JSON.stringify(run.detail)); return; }
+  add("h2", "Reply"); add("pre", run.reply);
+  add("h2", "Tools it used");
+  run.steps.forEach(s => add("pre", s.tool + " " + s.arguments + "\n" + JSON.stringify(s.result)));
+  const link = add("a", "See the traces of this run"); link.href = run.traces;
+};
+document.getElementById("reset").onclick = async () => { await fetch("/agent/reset", {method: "POST"}); location.reload(); };
+</script>
+{% endblock %}

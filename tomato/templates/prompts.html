@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}Prompts{% endblock %}
+{% block main %}
+<h1>Prompt registry</h1>
+<p>Callers send only the prompt's name and variables. The gateway fills in the live version, so promoting one changes every caller at once, without a deploy.</p>
+{% for name, versions in prompts.items() %}
+<section class="panel"><h2 style="margin-top:0">{{ name }}</h2>
+{% for v in versions %}<form class="row" method="post" action="/prompts/{{ name }}/promote"><strong>Version {{ v.version }}</strong>{% if v.live %}<span class="tag">live</span>{% else %}<input type="hidden" name="version" value="{{ v.version }}"><button class="quiet">Promote</button>{% endif %}</form><pre>{{ v.template }}</pre>{% endfor %}
+</section>{% endfor %}
+<h2>Add a version</h2>
+<form method="post" action="/prompts"><label>Prompt name (an existing name adds a new version) <input name="name" required pattern="[\w\-]{1,60}" list="names"></label><datalist id="names">{% for name in prompts %}<option>{{ name }}</option>{% endfor %}</datalist>
+<label style="margin:10px 0">Template, with {{ "{{variables}}" }} <textarea name="template" required></textarea></label><button>Save version</button></form>
+{% endblock %}

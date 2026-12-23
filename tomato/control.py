@@ -1,0 +1,326 @@
+"""The control plane: teams, keys, prompts, evals, dashboard, and the graders' test hooks.
+
+Reading the dashboard, traces, prompts and evals is open (traces are redacted). Changing anything needs the admin login.
+"""
+import secrets
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+
+from . import breaker, config, db, limits, prompts, reports, seed, teams
+
+HERE = Path(__file__).parent
+templates = Jinja2Templates(HERE / "templates")
+POLICIES = ("cheapest", "fastest", "best")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    app.state.db = await db.connect()
+    await app.state.db.execute((HERE / "schema.sql").read_text(encoding="utf8"))
+    await seed.run(app.state.db)
+    yield
+    await app.state.db.close()
+
+
+app = FastAPI(title="Tomato control plane", lifespan=lifespan)
+
+
+def database(request: Request):
+    return request.app.state.db
+
+
+def admin(request: Request, login: HTTPBasicCredentials = Depends(HTTPBasic())):
+    # compare_digest takes the same time for every wrong password, so timing gives nothing away.
+    right = secrets.compare_digest(login.password.encode(), config.ADMIN_PASSWORD.encode())
+    if not config.ADMIN_PASSWORD or login.username != "admin" or not right:
+        raise HTTPException(401, "wrong login", {"WWW-Authenticate": "Basic"})
+    # Browsers resend the login automatically, so another website could post our forms. Refuse those.
+    origin = request.headers.get("origin")
+    if origin and urlsplit(origin).netloc != request.headers.get("host"):
+        raise HTTPException(403, "cross-site request")
+
+
+def page(request, name, **data):
+    return templates.TemplateResponse(request, name, data)
+
+
+def back_to(path):
+    return RedirectResponse(path, 303)  # 303 = follow with GET, so a page reload does not post again
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"ok": True}
+
+
+# --- Test hooks for the graders ------------------------------------------------------------------
+
+class EvalTeam(BaseModel):
+    rpm: int = Field(600, ge=0)
+    # The hook is public, so a team without an explicit budget still gets a cap that protects our provider credit.
+    budget_inr: float = Field(100, ge=0)
+    blocked_topics: list[str] = []
+
+
+def hooks_enabled():
+    if not config.EVAL_HOOKS:
+        raise HTTPException(404)
+
+
+@app.post("/api/eval/team", dependencies=[Depends(hooks_enabled)])
+async def create_eval_team(team: EvalTeam | None = None, db=Depends(database)):
+    team = team or EvalTeam()
+    team_id = await db.fetchval(
+        "INSERT INTO teams (name, policy, budget_inr, blocked_topics) VALUES ($1, 'cheapest', $2, $3) RETURNING id",
+        f"eval-{uuid.uuid4().hex[:8]}", team.budget_inr, team.blocked_topics)
+    return {"api_key": await teams.create_key(db, team_id, team.rpm)}
+
+
+@app.get("/api/eval/providers", dependencies=[Depends(hooks_enabled)])
+async def eval_providers():
+    return {"providers": list(config.PROVIDERS)}
+
+
+# --- Dashboard and traces ------------------------------------------------------------------------
+
+@app.get("/")
+async def dashboard(request: Request, hours: int = 24, db=Depends(database)):
+    hours = min(max(hours, 1), 720)
+    return page(request, "dashboard.html", stats=await reports.stats(db, hours), hours=hours,
+                timeline=await reports.latency_over_time(db, hours),
+                breakers={name: await breaker.state(name) for name in config.PROVIDERS})
+
+
+@app.get("/api/stats")
+async def api_stats(hours: int = 24, db=Depends(database)):
+    return await reports.stats(db, min(max(hours, 1), 720))
+
+
+@app.get("/traces")
+async def traces_page(request: Request, group: str | None = None, team: str | None = None, db=Depends(database)):
+    return page(request, "traces.html", traces=await reports.traces(db, group, team), group=group, team=team)
+
+
+@app.get("/traces/{id}")
+async def trace_page(request: Request, id: uuid.UUID, db=Depends(database)):
+    trace = await reports.trace(db, id)
+    if trace is None:
+        raise HTTPException(404, "No such trace yet. Traces are stored about a second after the request.")
+    return page(request, "trace.html", trace=trace)
+
+
+@app.get("/api/traces")
+async def api_traces(group: str | None = None, team: str | None = None, limit: int = 100, db=Depends(database)):
+    return {"traces": await reports.traces(db, group, team, min(max(limit, 1), 500))}
+
+
+@app.get("/api/traces/{id}")
+async def api_trace(id: uuid.UUID, db=Depends(database)):
+    trace = await reports.trace(db, id)
+    if trace is None:
+        raise HTTPException(404)
+    return trace
+
+
+# --- Teams, keys, budgets, policies ---------------------------------------------------------------
+
+def number_or_none(text, kind=float):
+    """An empty form field means "no limit"."""
+    try:
+        value = kind(text) if text.strip() else None
+    except ValueError:
+        raise HTTPException(400, f"'{text}' is not a number")
+    if value is not None and value < 0:
+        raise HTTPException(400, "limits cannot be negative")
+    return value
+
+
+@app.get("/teams", dependencies=[Depends(admin)])
+async def teams_page(request: Request, db=Depends(database)):
+    rows = await db.fetch("""
+        SELECT t.*, (SELECT coalesce(jsonb_agg(jsonb_build_object('id', k.id, 'prefix', k.prefix, 'rpm', k.rpm,
+                       'revoked', k.revoked) ORDER BY k.id), '[]') FROM api_keys k WHERE k.team_id = t.id) AS keys,
+                    (SELECT coalesce(jsonb_object_agg(r.name, r.policy), '{}') FROM routes r
+                       WHERE r.team_id = t.id) AS routes
+        FROM teams t ORDER BY t.name LIKE 'eval-%', t.id DESC LIMIT 60""")
+    listed = [{**dict(r), "spent": await limits.spent_this_month(r["id"])} for r in rows]
+    return page(request, "teams.html", teams=listed, policies=POLICIES, new_key=request.cookies.get("new_key"))
+
+
+@app.post("/teams", dependencies=[Depends(admin)])
+async def create_team(name: str = Form(), rpm: int = Form(60), db=Depends(database)):
+    team_id = await db.fetchval("INSERT INTO teams (name) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id", name.strip())
+    if team_id is None:
+        raise HTTPException(409, "a team with this name exists")
+    return show_once(await teams.create_key(db, team_id, max(rpm, 0)))
+
+
+@app.post("/teams/{id}", dependencies=[Depends(admin)])
+async def update_team(id: int, policy: str = Form(), budget_inr: str = Form(""), budget_tokens: str = Form(""),
+                      blocked_topics: str = Form(""), cache_threshold: float = Form(ge=0, le=1),
+                      cache_ttl_s: int = Form(ge=0), cache_enabled: bool = Form(False), db=Depends(database)):
+    if policy not in POLICIES:
+        raise HTTPException(400, "unknown policy")
+    topics = [t.strip() for t in blocked_topics.split(",") if t.strip()]
+    await db.execute("UPDATE teams SET policy = $2, budget_inr = $3, budget_tokens = $4, blocked_topics = $5, "
+                     "cache_threshold = $6, cache_ttl_s = $7, cache_enabled = $8 WHERE id = $1",
+                     id, policy, number_or_none(budget_inr), number_or_none(budget_tokens, int), topics,
+                     cache_threshold, cache_ttl_s, cache_enabled)
+    return back_to("/teams")
+
+
+@app.post("/teams/{id}/routes", dependencies=[Depends(admin)])
+async def set_route(id: int, name: str = Form(), policy: str = Form(), db=Depends(database)):
+    if policy == "":
+        await db.execute("DELETE FROM routes WHERE team_id = $1 AND name = $2", id, name.strip())
+    elif policy in POLICIES and name.strip():
+        await db.execute("INSERT INTO routes VALUES ($1, $2, $3) ON CONFLICT (team_id, name) "
+                         "DO UPDATE SET policy = excluded.policy", id, name.strip(), policy)
+    return back_to("/teams")
+
+
+@app.post("/teams/{id}/keys", dependencies=[Depends(admin)])
+async def add_key(id: int, rpm: int = Form(60), db=Depends(database)):
+    return show_once(await teams.create_key(db, id, max(rpm, 0)))
+
+
+@app.post("/keys/{id}/revoke", dependencies=[Depends(admin)])
+async def revoke_key(id: int, db=Depends(database)):
+    await db.execute("UPDATE api_keys SET revoked = true WHERE id = $1", id)
+    return back_to("/teams")
+
+
+def show_once(key):
+    """Hands the new key to the next page in a short-lived cookie. A URL would end up in logs and history."""
+    response = back_to("/teams")
+    response.set_cookie("new_key", key, max_age=20, httponly=True, samesite="strict")
+    return response
+
+
+# --- Prompt registry ------------------------------------------------------------------------------
+
+class NewPrompt(BaseModel):
+    name: str = Field(pattern=r"^[\w-]{1,60}$")
+    template: str = Field(min_length=1)
+
+
+class Promotion(BaseModel):
+    version: int
+
+
+async def all_prompts(db):
+    rows = await db.fetch("SELECT p.*, p.version = l.version AS live FROM prompts p JOIN live_prompts l USING (name) "
+                          "ORDER BY p.name, p.version DESC")
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row["name"], []).append(dict(row))
+    return grouped
+
+
+@app.get("/prompts")
+async def prompts_page(request: Request, db=Depends(database)):
+    return page(request, "prompts.html", prompts=await all_prompts(db))
+
+
+@app.get("/api/prompts")
+async def api_prompts(db=Depends(database)):
+    return await all_prompts(db)
+
+
+@app.post("/api/prompts", dependencies=[Depends(admin)])
+async def api_add_prompt(prompt: NewPrompt, db=Depends(database)):
+    return {"name": prompt.name, "version": await prompts.add_version(db, prompt.name, prompt.template)}
+
+
+@app.post("/api/prompts/{name}/promote", dependencies=[Depends(admin)])
+async def api_promote(name: str, promotion: Promotion, db=Depends(database)):
+    try:
+        await prompts.promote(db, name, promotion.version)
+    except prompts.PromptError as error:
+        raise HTTPException(404, str(error))
+    return {"name": name, "live": promotion.version}
+
+
+@app.post("/prompts", dependencies=[Depends(admin)])
+async def add_prompt_form(name: str = Form(pattern=r"^[\w-]{1,60}$"), template: str = Form(min_length=1),
+                          db=Depends(database)):
+    await prompts.add_version(db, name, template)
+    return back_to("/prompts")
+
+
+@app.post("/prompts/{name}/promote", dependencies=[Depends(admin)])
+async def promote_form(name: str, version: int = Form(), db=Depends(database)):
+    await api_promote(name, Promotion(version=version), db)
+    return back_to("/prompts")
+
+
+# --- Evals ----------------------------------------------------------------------------------------
+
+class NewEval(BaseModel):
+    prompt_name: str
+    versions: list[int] = Field(min_length=1, max_length=4)
+    models: list[str] = Field(min_length=1, max_length=4)
+    dataset: str
+
+
+@app.post("/api/evals", dependencies=[Depends(admin)])
+async def api_start_eval(run: NewEval, db=Depends(database)):
+    if unknown := set(run.models) - set(config.MODELS):
+        raise HTTPException(400, f"unknown models: {', '.join(unknown)}")
+    if not await db.fetchval("SELECT 1 FROM datasets WHERE name = $1", run.dataset):
+        raise HTTPException(400, "unknown dataset")
+    try:
+        for version in run.versions:
+            await prompts.load(db, run.prompt_name, version)
+    except prompts.PromptError as error:
+        raise HTTPException(400, str(error))
+    # The table is the job queue: eval_worker.py picks up rows with status 'queued'.
+    id = await db.fetchval("INSERT INTO eval_runs (prompt_name, versions, models, dataset) VALUES ($1, $2, $3, $4) "
+                           "RETURNING id", run.prompt_name, run.versions, run.models, run.dataset)
+    return {"id": id, "status": "queued"}
+
+
+@app.get("/api/evals/{id}")
+async def api_eval(id: int, db=Depends(database)):
+    report = await reports.eval_report(db, id)
+    if report is None:
+        raise HTTPException(404)
+    return report
+
+
+class Dataset(BaseModel):
+    name: str = Field(pattern=r"^[\w-]{1,60}$")
+    items: list[dict] = Field(min_length=1, max_length=200)  # {"variables": {}, "input": "", "expected": ""}
+
+
+@app.post("/api/datasets", dependencies=[Depends(admin)])
+async def api_save_dataset(dataset: Dataset, db=Depends(database)):
+    if not all({"input", "expected"} <= item.keys() for item in dataset.items):
+        raise HTTPException(400, "every item needs input and expected")
+    await db.execute("INSERT INTO datasets VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET items = excluded.items",
+                     dataset.name, dataset.items)
+    return {"name": dataset.name, "items": len(dataset.items)}
+
+
+@app.get("/evals")
+async def evals_page(request: Request, db=Depends(database)):
+    ids = await db.fetch("SELECT id FROM eval_runs ORDER BY id DESC LIMIT 10")
+    return page(request, "evals.html", runs=[await reports.eval_report(db, r["id"]) for r in ids],
+                prompts=await all_prompts(db), models=list(config.MODELS),
+                datasets=[r["name"] for r in await db.fetch("SELECT name FROM datasets ORDER BY name")])
+
+
+@app.post("/evals", dependencies=[Depends(admin)])
+async def start_eval_form(prompt_name: str = Form(), version_a: int = Form(), version_b: int = Form(),
+                          models: list[str] = Form(), dataset: str = Form(), db=Depends(database)):
+    await api_start_eval(NewEval(prompt_name=prompt_name, versions=sorted({version_a, version_b}), models=models,
+                                 dataset=dataset), db)
+    return back_to("/evals")

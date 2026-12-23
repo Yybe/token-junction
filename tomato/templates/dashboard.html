@@ -1,0 +1,53 @@
+{% extends "base.html" %}{% block title %}Dashboard{% endblock %}
+{% block main %}
+<h1>Gateway health</h1>
+<p>Last {{ hours }} hours. Show
+{% for h, label in [(1, "1 hour"), (24, "24 hours"), (168, "7 days")] %}<a href="/?hours={{ h }}">{{ label }}</a>{{ ", " if not loop.last else "." }}{% endfor %}</p>
+
+<dl class="numbers">
+<div><dt>Requests</dt><dd>{{ stats.requests }}</dd></div>
+<div><dt>p50 latency</dt><dd>{{ stats.p50_ms | round | int }} ms</dd></div>
+<div><dt>p95 latency</dt><dd>{{ stats.p95_ms | round | int }} ms</dd></div>
+<div><dt title="Total time minus time spent waiting for providers">Gateway overhead p95</dt><dd>{{ stats.overhead_p95_ms | round(1) }} ms</dd></div>
+<div><dt>Error rate (5xx)</dt><dd>{{ (stats.error_rate * 100) | round(2) }}%</dd></div>
+<div><dt title="429 limits and budgets, blocked topics, bad requests">Refused (4xx)</dt><dd>{{ stats.refused }}</dd></div>
+<div><dt>Cache hit rate</dt><dd>{{ (stats.cache_hit_rate * 100) | round(1) }}%</dd></div>
+<div><dt>Served by fallback</dt><dd>{{ (stats.fallback_rate * 100) | round(1) }}%</dd></div>
+<div><dt>Spend</dt><dd>₹{{ "%.2f" | format(stats.spend_inr) }}</dd></div>
+</dl>
+
+<h2>Latency over time</h2>
+{% set top = [timeline | map(attribute="p95") | select | max(default=0), 100] | max %}
+{% set n = timeline | length %}
+<svg viewBox="0 0 1100 230" role="img" aria-label="p50 and p95 latency over the last {{ hours }} hours" style="width:100%">
+{% for share in (0, 0.5, 1) %}{% set y = 200 - share * 175 %}
+<line x1="60" x2="1040" y1="{{ y }}" y2="{{ y }}" stroke="#d5e0d5"/>
+<text x="52" y="{{ y + 4 }}" text-anchor="end" font-size="12" fill="#5b6f61">{{ (top * share) | round | int }} ms</text>{% endfor %}
+{% for key, color in [("p50", "#1f7a4d"), ("p95", "#d9822b")] %}
+{% set ns = namespace(d="", pen=False) %}
+{% for b in timeline %}{% if b[key] is not none %}{% set ns.d = ns.d ~ ("L" if ns.pen else "M") ~ (60 + loop.index0 * 980 / (n - 1)) ~ " " ~ (200 - b[key] / top * 175) ~ " " %}{% set ns.pen = True %}{% else %}{% set ns.pen = False %}{% endif %}{% endfor %}
+<path d="{{ ns.d }}" fill="none" stroke="{{ color }}" stroke-width="2"/>
+{% for b in timeline if b[key] is not none %}<circle cx="{{ 60 + (n - 1 - b.age) * 980 / (n - 1) }}" cy="{{ 200 - b[key] / top * 175 }}" r="4" fill="{{ color }}" stroke="#fff" stroke-width="1.5"/>{% endfor %}
+{% endfor %}
+{% for b in timeline if b.requests %}<rect x="{{ 60 + (n - 1 - b.age) * 980 / (n - 1) - 20 }}" y="15" width="40" height="190" fill="transparent"><title>{{ b.requests }} requests
+p50 {{ b.p50 | round | int }} ms
+p95 {{ b.p95 | round | int }} ms</title></rect>{% endfor %}
+<text x="60" y="222" font-size="12" fill="#5b6f61">{{ hours }} h ago</text><text x="1040" y="222" text-anchor="end" font-size="12" fill="#5b6f61">now</text>
+</svg>
+<div class="row"><span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#1f7a4d"/></svg> p50</span><span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#d9822b"/></svg> p95</span></div>
+
+<h2>Spend by team</h2>
+{% if stats.spend_by_team %}
+{% set most = [stats.spend_by_team[0].spend_inr, 0.000001] | max %}
+<div class="scroll"><table><tr><th>Team</th><th style="width:32%"></th><th class="num">Spend</th><th class="num">Tokens</th><th class="num">Requests</th><th class="num">Cache hits</th><th class="num">Errors</th></tr>
+{% for t in stats.spend_by_team %}<tr><td><a href="/traces?team={{ t.team | urlencode }}">{{ t.team }}</a></td><td><div class="bar" style="width:{{ t.spend_inr / most * 100 }}%"></div></td>
+<td class="num">₹{{ "%.4f" | format(t.spend_inr) }}</td><td class="num">{{ t.tokens }}</td><td class="num">{{ t.requests }}</td><td class="num">{{ (t.cache_hit_rate * 100) | round | int }}%</td><td class="num">{{ (t.error_rate * 100) | round(1) }}%</td></tr>{% endfor %}
+</table></div>
+{% else %}<p>No requests yet. Send one to /v1/chat/completions, or <a href="/agent">ask the refund agent</a>.</p>{% endif %}
+
+<h2>Providers</h2>
+<div class="row">{% for name, state in breakers.items() %}<span>{{ name }} <span class="tag {{ 'bad' if state == 'open' else 'warn' if state == 'half-open' }}">breaker {{ state }}</span></span>{% endfor %}</div>
+<div class="scroll"><table><tr><th>Model</th><th>Provider</th><th class="num">Requests</th><th class="num">p50</th><th class="num">p95</th><th class="num">Spend</th></tr>
+{% for m in stats.by_model %}<tr><td>{{ m.model }}</td><td>{{ m.provider }}</td><td class="num">{{ m.requests }}</td><td class="num">{{ m.p50_ms | round | int }} ms</td><td class="num">{{ m.p95_ms | round | int }} ms</td><td class="num">₹{{ "%.4f" | format(m.spend_inr) }}</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

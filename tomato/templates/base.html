@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} | Tomato AI Platform</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='9' r='6' fill='%23d63a26'/><path d='M8 5 5 2h6z' fill='%231f7a4d'/></svg>">
+<style>
+:root { --ink: #16301f; --soft: #5b6f61; --vine: #1f7a4d; --amber: #d9822b; --tomato: #c5301d;
+        --line: #d5e0d5; --leaf: #eef4ec; --paper: #fff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 "Segoe UI", "Helvetica Neue", sans-serif;
+       font-variant-numeric: tabular-nums; }
+header { background: var(--ink); color: #fff; display: flex; flex-wrap: wrap; gap: 4px 22px; align-items: center; padding: 12px 28px; }
+header strong { margin-right: 14px; font-size: 17px; }
+header strong::before { content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 8px; border-radius: 50%;
+       background: #e8452f; border-top: 3px solid #63b981; }
+header a { color: #cfe3d4; text-decoration: none; padding: 3px 0; }
+header a:hover, header a.here { color: #fff; box-shadow: 0 2px #e8452f; }
+main { max-width: 1180px; margin: 0 auto; padding: 26px 28px 70px; }
+h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -.01em; }
+h2 { font-size: 18px; margin: 34px 0 10px; }
+p { max-width: 75ch; margin: 6px 0 14px; color: var(--soft); }
+a { color: var(--vine); }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 600; color: var(--soft); border-bottom: 2px solid var(--line); padding: 6px 12px 6px 0; white-space: nowrap; }
+td { border-bottom: 1px solid var(--line); padding: 7px 12px 7px 0; vertical-align: top; }
+.num { text-align: right; }
+.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 18px 26px; margin: 20px 0 8px; }
+.numbers dt { color: var(--soft); } .numbers dd { margin: 0; font-size: 25px; font-weight: 600; }
+.tag { display: inline-block; padding: 0 8px; border-radius: 9px; background: var(--leaf); white-space: nowrap; }
+.tag.bad { background: #fbe4e0; color: #8f2013; } .tag.warn { background: #fcefdc; color: #7d4508; }
+form.row, .row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; }
+label { display: grid; gap: 2px; color: var(--soft); font-size: 13px; }
+input, select, textarea, button { font: inherit; color: var(--ink); padding: 6px 9px; border: 1px solid #a9bcac; border-radius: 5px; background: #fff; }
+textarea { width: 100%; min-height: 110px; }
+button { background: var(--vine); border-color: var(--vine); color: #fff; cursor: pointer; }
+button.quiet { background: #fff; color: var(--vine); }
+pre { background: var(--leaf); padding: 12px 14px; border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 14px; font: 13.5px/1.5 Consolas, monospace; }
+.panel { border: 1px solid var(--line); border-radius: 7px; padding: 16px 18px; margin: 14px 0; }
+.bar { height: 12px; background: var(--vine); border-radius: 0 4px 4px 0; min-width: 2px; }
+</style>
+</head>
+<body>
+<header><strong>Tomato AI Platform</strong>
+{% for path, name in [("/", "Dashboard"), ("/traces", "Traces"), ("/prompts", "Prompts"), ("/evals", "Evals"), ("/teams", "Teams"), ("/agent", "Refund agent")] %}
+<a href="{{ path }}"{% if request.url.path == path %} class="here" aria-current="page"{% endif %}>{{ name }}</a>
+{% endfor %}</header>
+<main>{% block main %}{% endblock %}</main>
+</body>
+</html>

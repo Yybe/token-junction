@@ -1,0 +1,2 @@
+{% macro status(t) %}<span class="tag {{ 'bad' if t.status >= 500 else 'warn' if t.status >= 400 }}">{{ t.status }}</span>{% endmacro %}
+{% macro flags(t) %}{% if t.cache_hit %}<span class="tag">cache hit</span> {% endif %}{% if t.fallback %}<span class="tag warn">fallback</span> {% endif %}{% if t.repaired %}<span class="tag warn">schema repaired</span> {% endif %}{% if t.streamed %}<span class="tag">stream</span>{% endif %}{% endmacro %}

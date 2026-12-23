@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% import "_tags.html" as tags %}{% block title %}Trace{% endblock %}
+{% block main %}
+<h1>Request by {{ trace.team }}</h1>
+<p>{{ trace.ts.strftime("%d %b %Y %H:%M:%S") }} UTC, id {{ trace.id }}{% if trace.trace_group %}, part of <a href="/traces?group={{ trace.trace_group | urlencode }}">run {{ trace.trace_group }}</a>{% endif %}</p>
+<p>{{ tags.status(trace) }} {{ tags.flags(trace) }} {{ trace.error or "" }}</p>
+<dl class="numbers">
+<div><dt>Total latency</dt><dd>{{ trace.latency_ms | round | int }} ms</dd></div>
+<div><dt>Waiting for providers</dt><dd>{{ trace.provider_ms | round | int }} ms</dd></div>
+<div><dt>Prompt tokens</dt><dd>{{ trace.prompt_tokens }}</dd></div>
+<div><dt>Completion tokens</dt><dd>{{ trace.completion_tokens }}</dd></div>
+<div><dt>Cost</dt><dd>₹{{ "%.5f" | format(trace.cost_inr) }}</dd></div>
+</dl>
+<h2>Routing</h2>
+<p>Asked for "{{ trace.route }}", policy {{ trace.policy }}{% if trace.prompt_ref %}, prompt {{ trace.prompt_ref }}{% endif %}.</p>
+<div class="scroll"><table><tr><th>Try</th><th>Model</th><th>Provider</th><th>Result</th><th class="num">Time</th></tr>
+{% for a in trace.attempts %}<tr><td>{{ loop.index }}</td><td>{{ a.model }}</td><td>{{ a.provider }}</td><td>{% if a.skipped %}<span class="tag warn">skipped: {{ a.skipped }}</span>{% elif a.status == 200 %}<span class="tag">200</span>{% else %}<span class="tag bad">{{ a.status }}</span> {{ a.error }}{% endif %}</td><td class="num">{{ a.ms if a.ms is defined else "" }}{{ " ms" if a.ms is defined }}</td></tr>
+{% else %}<tr><td colspan="5">No provider was called.</td></tr>{% endfor %}</table></div>
+<h2>Question, as the provider saw it</h2><pre>{{ trace.request_text }}</pre>
+<h2>Answer</h2><pre>{{ trace.response_text or "(none)" }}</pre>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% block title %}Teams{% endblock %}
+{% block main %}
+<h1>Teams, keys and budgets</h1>
+<p>Changes reach the gateway within 5 seconds. An empty budget means no limit. Budgets reset on the 1st of each month.</p>
+{% if new_key %}<div class="panel"><strong>New API key. Copy it now, it is not shown again.</strong><pre>{{ new_key }}</pre></div>{% endif %}
+<form class="row" method="post" action="/teams"><label>Team name <input name="name" required maxlength="60"></label><label>Requests per minute <input name="rpm" type="number" min="0" value="60"></label><button>Create team</button></form>
+{% for t in teams %}
+<section class="panel"><h2 style="margin-top:0">{{ t.name }}</h2>
+<p>Spent this month: ₹{{ "%.4f" | format(t.spent[0]) }}{% if t.budget_inr is not none %} of ₹{{ "%g" | format(t.budget_inr) }}{% endif %}, {{ t.spent[1] }} tokens{% if t.budget_tokens is not none %} of {{ t.budget_tokens }}{% endif %}.</p>
+<form class="row" method="post" action="/teams/{{ t.id }}">
+<label>Policy <select name="policy">{% for p in policies %}<option{% if p == t.policy %} selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
+<label>Budget in ₹ <input name="budget_inr" size="8" value="{{ '%g' | format(t.budget_inr) if t.budget_inr is not none }}"></label>
+<label>Budget in tokens <input name="budget_tokens" size="10" value="{{ t.budget_tokens if t.budget_tokens is not none }}"></label>
+<label>Blocked topics, comma separated <input name="blocked_topics" size="26" value="{{ t.blocked_topics | join(', ') }}"></label>
+<label>Cache threshold <input name="cache_threshold" type="number" step="0.01" min="0" max="1" value="{{ t.cache_threshold }}"></label>
+<label>Cache lifetime in s <input name="cache_ttl_s" type="number" min="0" value="{{ t.cache_ttl_s }}"></label>
+<label>Cache on <input name="cache_enabled" type="checkbox" value="true"{% if t.cache_enabled %} checked{% endif %}></label>
+<button>Save</button></form>
+<h2>Routes</h2>
+<p>{% for name, policy in t.routes.items() %}<span class="tag">{{ name }}: {{ policy }}</span> {% else %}None. A route is a model name of your own with its own policy.{% endfor %}</p>
+<form class="row" method="post" action="/teams/{{ t.id }}/routes"><label>Route name <input name="name" required placeholder="support-chat"></label><label>Policy <select name="policy">{% for p in policies %}<option>{{ p }}</option>{% endfor %}<option value="">(delete route)</option></select></label><button class="quiet">Save route</button></form>
+<h2>Keys</h2>
+{% for k in t['keys'] %}<form class="row" method="post" action="/keys/{{ k.id }}/revoke"><span>{{ k.prefix }}…, {{ k.rpm }} requests per minute</span>{% if k.revoked %}<span class="tag bad">revoked</span>{% else %}<button class="quiet">Revoke</button>{% endif %}</form>{% endfor %}
+<form class="row" method="post" action="/teams/{{ t.id }}/keys" style="margin-top:10px"><label>Requests per minute <input name="rpm" type="number" min="0" value="60"></label><button class="quiet">Add key</button></form>
+</section>
+{% endfor %}
+{% endblock %}

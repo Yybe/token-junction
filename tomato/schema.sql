@@ -117,14 +117,14 @@ CREATE TABLE IF NOT EXISTS eval_results (
     PRIMARY KEY (run_id, version, model, item)
 );
 
--- Mock data for the refund agent.
+-- Mock data for the refund agent. "days ago" instead of a date, so the demo never goes stale.
 CREATE TABLE IF NOT EXISTS orders (
-    id           text PRIMARY KEY,
-    item         text NOT NULL,
-    amount_inr   int NOT NULL,
-    status       text NOT NULL,  -- delivered, in_transit, cancelled
-    delivered_at timestamptz,
-    issue        text
+    id                 text PRIMARY KEY,
+    item               text NOT NULL,
+    amount_inr         int NOT NULL,
+    status             text NOT NULL,  -- delivered or in_transit
+    delivered_days_ago int,
+    customer_phone     text NOT NULL
 );
 CREATE TABLE IF NOT EXISTS refunds (
     order_id   text PRIMARY KEY REFERENCES orders,  -- primary key = an order can be refunded only once
