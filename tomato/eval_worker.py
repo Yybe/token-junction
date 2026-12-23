@@ -28,7 +28,12 @@ async def ask(client, run, version, model, item):
     error = None
     for _ in range(TRIES):
         started = time.perf_counter()
-        response = await client.post("/chat/completions", json=body)
+        try:
+            response = await client.post("/chat/completions", json=body)
+        except httpx.HTTPError as failure:  # e.g. the gateway is restarting
+            error = repr(failure)
+            await asyncio.sleep(2)
+            continue
         ms = (time.perf_counter() - started) * 1000
         if response.status_code == 200:
             content = response.json()["choices"][0]["message"]["content"] or ""

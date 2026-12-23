@@ -154,3 +154,25 @@ def test_json_schema_output_is_valid(new_team, chat):
     response = chat(new_team(), 'Extract the person. GOOD:{"name": "Ravi", "age": 31} Ravi is 31 years old.',
                     response_format={"type": "json_schema", "json_schema": {"name": "person", "schema": schema}})
     assert json.loads(text_of(response)) == {"name": "Ravi", "age": 31}
+
+
+HI = [{"role": "user", "content": "hi"}]
+
+
+@pytest.mark.parametrize("body", [
+    [], "text", {"messages": "hi"}, {"messages": [{"role": "alien", "content": "hi"}]},
+    {"messages": [{"role": "user", "content": 5}]},
+    {"messages": [{"role": "user", "content": ["hi"]}]},
+    {"messages": [{"role": "assistant", "tool_calls": [{"id": "x"}]}]},
+    {"messages": HI, "max_tokens": "many"}, {"messages": HI, "max_tokens": -5},
+    {"messages": HI, "stream_options": "yes"}, {"messages": HI, "tools": "all"},
+    {"messages": HI, "response_format": "json"},
+    {"messages": HI, "response_format": {"type": "json_schema", "json_schema": {"schema": {"type": "banana"}}}},
+    {"messages": HI, "response_format": {"type": "json_schema"}},
+    {"messages": HI, "prompt": "greeter"}, {"messages": HI, "prompt": {"name": "x", "version": "two"}},
+    {"messages": HI, "prompt": {"name": "refund-agent", "variables": ["a"]}},
+])
+def test_malformed_bodies_are_400_in_openai_format(http, new_team, body):
+    response = http.post("/v1/chat/completions", headers=new_team(), json=body)
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["message"]

@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}Dashboard{% endblock %}
 {% block main %}
 <h1>Gateway health</h1>
-<p>Last {{ hours }} hours. Show
+<p>Last {{ "hour" if hours == 1 else hours ~ " hours" }}. Show
 {% for h, label in [(1, "1 hour"), (24, "24 hours"), (168, "7 days")] %}<a href="/?hours={{ h }}">{{ label }}</a>{{ ", " if not loop.last else "." }}{% endfor %}</p>
 
 <dl class="numbers">

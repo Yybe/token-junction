@@ -89,7 +89,9 @@ def wanted_schema(body):
     if response_format.get("type") == "json_object":
         return {"type": "object"}
     if response_format.get("type") == "json_schema":
-        schema = (response_format.get("json_schema") or {}).get("schema")
+        if not response_format.get("json_schema"):
+            raise jsonschema.SchemaError("response_format.json_schema is missing")
+        schema = response_format["json_schema"]["schema"]
         jsonschema.Draft202012Validator.check_schema(schema)
         return schema
     return None

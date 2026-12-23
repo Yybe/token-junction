@@ -30,8 +30,6 @@ async def apply(db, body):
     wanted = body.pop("prompt", None)
     if not wanted:
         return body, None
-    if not isinstance(wanted, dict) or not isinstance(wanted.get("name"), str):
-        raise PromptError("prompt must be an object with a name")
     row = await load(db, wanted["name"], wanted.get("version"))
     text = render(row["template"], wanted.get("variables") or {})
     return {**body, "messages": [{"role": "system", "content": text}, *body["messages"]]}, \

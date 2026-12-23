@@ -13,9 +13,11 @@ from datetime import datetime, timezone
 import jsonschema
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import ValidationError
 
 from . import cache, config, db, guardrails, limits, prompts, providers, router, teams
 from .providers import ProviderError
+from .request_format import ChatRequest
 from .tracing import emit, in_background
 
 
@@ -119,6 +121,12 @@ async def on_api_error(request, error):
     return JSONResponse(error_body(error), error.status, headers=error.headers)
 
 
+@app.exception_handler(Exception)
+async def on_bug(request, error):
+    # The stack trace goes to our log (FastAPI does that); the caller gets a clean error.
+    return JSONResponse(error_body(ApiError(500, "internal_error", "Unexpected gateway error.", "api_error")), 500)
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}
@@ -164,14 +172,13 @@ async def read_body(request):
         body = await request.json()
     except ValueError:
         raise ApiError(400, "invalid_json", "The request body is not valid JSON.")
-    messages = body.get("messages") if isinstance(body, dict) else None
-    if not isinstance(messages, list) or not messages or not all(
-            isinstance(m, dict) and m.get("role") in ("system", "developer", "user", "assistant", "tool")
-            for m in messages):
-        raise ApiError(400, "invalid_messages", "messages must be a non-empty list of chat messages.")
-    if (body.get("n") or 1) != 1:
-        raise ApiError(400, "unsupported_parameter", "Only n=1 is supported.")
-    return {**body, "messages": [{**m, "role": "system"} if m["role"] == "developer" else m for m in messages]}
+    try:
+        ChatRequest.model_validate(body)  # only a check; we keep working with the plain dict
+    except ValidationError as error:
+        problem = error.errors()[0]
+        raise ApiError(400, "invalid_request", f"{'.'.join(map(str, problem['loc'])) or 'body'}: {problem['msg']}")
+    return {**body, "messages": [{**m, "role": "system"} if m["role"] == "developer" else m
+                                 for m in body["messages"]]}
 
 
 async def handle(call, body):
