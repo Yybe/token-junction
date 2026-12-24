@@ -17,6 +17,10 @@ async def stats(db, hours=24):
                         FILTER (WHERE status = 200), 0) AS overhead_p95_ms,
                coalesce(avg((status >= 500)::int), 0)::float AS error_rate,
                count(*) FILTER (WHERE status BETWEEN 400 AND 498) AS refused,
+               count(*) FILTER (WHERE status >= 500) AS failed,
+               count(*) FILTER (WHERE status = 200 AND cache_hit) AS from_cache,
+               count(*) FILTER (WHERE status = 200 AND fallback AND NOT cache_hit) AS by_fallback,
+               count(*) FILTER (WHERE status = 200 AND NOT fallback AND NOT cache_hit) AS served,
                coalesce(avg(cache_hit::int) FILTER (WHERE status = 200), 0)::float AS cache_hit_rate,
                coalesce(avg(fallback::int) FILTER (WHERE status = 200), 0)::float AS fallback_rate,
                coalesce(sum(cost_inr), 0) AS spend_inr,
@@ -28,13 +32,13 @@ async def stats(db, hours=24):
 
 async def spend_by_team(db, hours=24):
     rows = await db.fetch("""
-        SELECT t.name AS team, count(*) AS requests, sum(x.cost_inr) AS spend_inr,
+        SELECT t.name AS team, t.name LIKE 'eval-%' AS test, count(*) AS requests, sum(x.cost_inr) AS spend_inr,
                sum(x.prompt_tokens + x.completion_tokens) AS tokens,
                coalesce(avg(x.cache_hit::int) FILTER (WHERE x.status = 200), 0)::float AS cache_hit_rate,
                avg((x.status >= 500)::int)::float AS error_rate
         FROM traces x JOIN teams t ON t.id = x.team_id
         WHERE x.ts > now() - make_interval(hours => $1)
-        GROUP BY t.name ORDER BY spend_inr DESC, requests DESC LIMIT 15""", hours)
+        GROUP BY t.name ORDER BY spend_inr DESC, requests DESC LIMIT 100""", hours)
     return [dict(r) for r in rows]
 
 
@@ -77,9 +81,11 @@ async def latency_over_time(db, hours=24, buckets=24):
             for age in range(buckets - 1, -1, -1)]  # oldest first
 
 
-async def traces(db, group=None, team=None, limit=100):
+async def traces(db, group=None, team=None, limit=100, hide_tests=False):
+    # Teams made by POST /api/eval/team are named eval-...; hide_tests leaves them out.
     rows = await db.fetch(TRACE_LIST + "WHERE ($1::text IS NULL OR x.trace_group = $1) "
-                          "AND ($2::text IS NULL OR t.name = $2) ORDER BY x.ts DESC LIMIT $3", group, team, limit)
+                          "AND ($2::text IS NULL OR t.name = $2) AND NOT ($4 AND t.name LIKE 'eval-%') "
+                          "ORDER BY x.ts DESC LIMIT $3", group, team, limit, hide_tests)
     return [dict(r) for r in rows]
 
 

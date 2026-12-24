@@ -111,8 +111,10 @@ async def api_stats(hours: int = 24, db=Depends(database)):
 
 
 @app.get("/traces")
-async def traces_page(request: Request, group: str | None = None, team: str | None = None, db=Depends(database)):
-    return page(request, "traces.html", traces=await reports.traces(db, group, team), group=group, team=team)
+async def traces_page(request: Request, group: str | None = None, team: str | None = None, tests: bool = True,
+                      db=Depends(database)):
+    return page(request, "traces.html", traces=await reports.traces(db, group, team, hide_tests=not tests),
+                group=group, team=team, tests=tests)
 
 
 @app.get("/traces/{id}")

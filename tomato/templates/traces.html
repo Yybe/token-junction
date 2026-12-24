@@ -1,9 +1,13 @@
 {% extends "base.html" %}{% import "_tags.html" as tags %}{% block title %}Traces{% endblock %}
 {% block main %}
-<h1>Traces</h1>
-<p>{% if group %}All calls of agent run {{ group }}. <a href="/traces">Show every trace</a>{% elif team %}Team {{ team }}. <a href="/traces">Show every trace</a>{% else %}The latest 100 requests. Personal data is removed before a trace is stored.{% endif %}</p>
-<div class="scroll"><table><tr><th>Time (UTC)</th><th>Team</th><th>Asked for</th><th>Answered by</th><th>Status</th><th class="num">Latency</th><th class="num">Tokens</th><th class="num">Cost</th><th></th></tr>
-{% for t in traces %}<tr><td><a href="/traces/{{ t.id }}">{{ t.ts.strftime("%d %b %H:%M:%S") }}</a></td><td>{{ t.team }}</td><td>{{ t.route }}</td><td>{{ t.model or ("cache" if t.cache_hit else "nobody") }}</td><td>{{ tags.status(t) }}</td><td class="num">{{ t.latency_ms | round | int }} ms</td><td class="num">{{ t.prompt_tokens + t.completion_tokens }}</td><td class="num">₹{{ "%.4f" | format(t.cost_inr) }}</td><td>{{ tags.flags(t) }}</td></tr>
-{% else %}<tr><td colspan="9">Nothing here yet. Traces show up about a second after the request.</td></tr>{% endfor %}
+<div class="head">
+<div><h1>Traces</h1>
+<p>{% if group %}Every call of agent run <code>{{ group }}</code>. <a href="/traces">Show all traces</a>{% elif team %}Requests from team <strong>{{ team }}</strong>. <a href="/traces">Show all traces</a>{% else %}The latest 100 requests, newest first. A trace is written by a background worker about a second after the answer, so it never slows a request. Personal data is removed before it is stored.{% endif %}</p></div>
+{% if not group and not team %}<nav class="seg" aria-label="Which teams">
+<a href="/traces"{% if tests %} class="on" aria-current="true"{% endif %}>All teams</a><a href="/traces?tests=0"{% if not tests %} class="on" aria-current="true"{% endif %}>Hide test teams</a></nav>{% endif %}
+</div>
+<div class="scroll"><table><tr><th>Time (UTC)</th><th>Status</th><th>Team</th><th>Answered by</th><th class="num">Latency</th><th class="num">Cost</th><th class="hide-narrow num">Tokens</th><th class="hide-narrow">Asked for</th><th class="hide-narrow"></th></tr>
+{% for t in traces %}<tr><td><a href="/traces/{{ t.id }}">{{ t.ts.strftime("%d %b %H:%M:%S") }}</a></td><td>{{ tags.status(t) }}</td><td>{{ t.team }}</td><td class="mono">{{ t.model or ("cache" if t.cache_hit else (t.error or "nobody")) }}</td><td class="num">{{ t.latency_ms | round | int }} ms</td><td class="num">₹{{ "%.4f" | format(t.cost_inr) }}</td><td class="num hide-narrow">{{ t.prompt_tokens + t.completion_tokens }}</td><td class="mono hide-narrow">{{ t.route }}</td><td class="hide-narrow">{{ tags.flags(t) }}</td></tr>
+{% else %}<tr><td colspan="9">No traces yet. Send a request to <code>/v1/chat/completions</code> and it shows up here about a second later.</td></tr>{% endfor %}
 </table></div>
 {% endblock %}

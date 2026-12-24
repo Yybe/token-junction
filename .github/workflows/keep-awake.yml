@@ -9,4 +9,13 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - run: curl -fsS -m 120 https://tomato-ai-gateway-wgti.onrender.com/healthz
+      # Render's edge sometimes answers a cloud runner with a quick 429 or 5xx, so print the code and retry.
+      - name: Ping the health check
+        run: |
+          for try in 1 2 3 4; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 120 -A tomato-keep-awake https://tomato-ai-gateway-wgti.onrender.com/healthz) || code=000
+            echo "try $try: HTTP $code"
+            [ "$code" = 200 ] && exit 0
+            sleep 30
+          done
+          exit 1

@@ -1,2 +1,27 @@
 {% macro status(t) %}<span class="tag {{ 'bad' if t.status >= 500 else 'warn' if t.status >= 400 }}">{{ t.status }}</span>{% endmacro %}
-{% macro flags(t) %}{% if t.cache_hit %}<span class="tag">cache hit</span> {% endif %}{% if t.fallback %}<span class="tag warn">fallback</span> {% endif %}{% if t.repaired %}<span class="tag warn">schema repaired</span> {% endif %}{% if t.streamed %}<span class="tag">stream</span>{% endif %}{% endmacro %}
+{% macro flags(t) %}{% if t.cache_hit %}<span class="tag">cache hit</span> {% endif %}{% if t.fallback %}<span class="tag warn">fallback</span> {% endif %}{% if t.repaired %}<span class="tag warn">schema repaired</span> {% endif %}{% if t.streamed %}<span class="tag plain">stream</span>{% endif %}{% endmacro %}
+
+{# The gateway's hot path for one request, in order, marking where it stopped. Mirrors gateway.handle. #}
+{% macro hot_path(t) %}
+{% set err = t.error or "" %}
+{% set stop = "limit" if err == "rate_limit_exceeded" else "budget" if err == "budget_exceeded"
+   else "request" if err in ("invalid_prompt", "invalid_json_schema", "invalid_request", "invalid_json")
+   else "topics" if err == "blocked_topic" else "schema" if err == "schema_validation_failed"
+   else "provider" if t.status >= 400 else "" %}
+{% set steps = [("key", "API key", "team " ~ t.team), ("limit", "Rate limit", "per key"), ("budget", "Budget", "₹ and tokens"),
+   ("request", "Prompt", t.prompt_ref or "as sent"), ("pii", "PII redaction", "before provider"), ("topics", "Blocked topics", "team policy"),
+   ("cache", "Semantic cache", "hit" if t.cache_hit else "miss"), ("provider", "Provider", t.model or "none")] %}
+{% if t.repaired or stop == "schema" %}{% set steps = steps + [("schema", "Schema check", "repaired" if t.repaired else "failed")] %}{% endif %}
+{% set ns = namespace(done=False) %}
+<ol class="path" aria-label="Steps this request went through">
+{% for key, name, detail in steps %}
+{% if ns.done %}{% set cls = "skip" %}{% set detail = "not reached" %}
+{% elif key == stop %}{% set cls = "stop" %}{% set detail = err if key != "provider" else (err[:40] or "failed") %}{% set ns.done = True %}
+{% elif key == "cache" and t.cache_hit %}{% set cls = "hit" %}{% set ns.done = True %}
+{% elif key == "provider" and t.fallback %}{% set cls = "warn" %}{% set detail = (t.model or "") ~ ", after fallback" %}
+{% elif key == "schema" %}{% set cls = "warn" %}
+{% else %}{% set cls = "ok" %}{% endif %}
+<li class="{{ cls }}">{{ name }}<small>{{ detail }}</small></li>
+{% endfor %}
+</ol>
+{% endmacro %}

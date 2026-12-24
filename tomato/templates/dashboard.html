@@ -1,60 +1,77 @@
 {% extends "base.html" %}{% block title %}Dashboard{% endblock %}
 {% block main %}
-<h1>Gateway health</h1>
-<p>Last {{ "hour" if hours == 1 else hours ~ " hours" }}. Show
-{% for h, label in [(1, "1 hour"), (24, "24 hours"), (168, "7 days")] %}<a href="/?hours={{ h }}">{{ label }}</a>{{ ", " if not loop.last else "." }}{% endfor %}</p>
+{% set window = "hour" if hours == 1 else ("7 days" if hours == 168 else hours ~ " hours") %}
+<div class="head">
+<div><h1>Gateway health</h1>
+<p class="lead">Every Tomato team calls Groq and Gemini through one OpenAI-compatible API. The gateway picks the model, falls back when a provider fails, enforces budgets, caches answers and removes personal data. This page shows how that went over the last {{ window }}.</p></div>
+<nav class="seg" aria-label="Time window">{% for h, label in [(1, "1 hour"), (24, "24 hours"), (168, "7 days")] %}<a href="/?hours={{ h }}"{% if h == hours %} class="on" aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+</div>
+
+{% set total = [stats.requests, 1] | max %}
+<h2>What happened to {{ stats.requests }} requests</h2>
+<div class="outcome" role="img" aria-label="{{ stats.served }} answered by the first model, {{ stats.from_cache }} from cache, {{ stats.by_fallback }} by a fallback model, {{ stats.refused }} refused, {{ stats.failed }} failed">
+{% for key, cls in [("served", "c-served"), ("from_cache", "c-cache"), ("by_fallback", "c-fallback"), ("refused", "c-refused"), ("failed", "c-failed")] %}{% if stats[key] %}<div class="{{ cls }}" style="flex:{{ stats[key] }}" title="{{ stats[key] }}"></div>{% endif %}{% endfor %}
+</div>
+<ul class="legend">
+<li><span class="dot c-served"></span>First model answered <b>{{ stats.served }}</b></li>
+<li><span class="dot c-cache"></span>Semantic cache <b>{{ stats.from_cache }}</b></li>
+<li><span class="dot c-fallback"></span>Fallback model answered <b>{{ stats.by_fallback }}</b></li>
+<li><span class="dot c-refused"></span>Refused: limits, budgets, blocked topics <b>{{ stats.refused }}</b></li>
+<li><span class="dot c-failed"></span>Failed: every provider down <b>{{ stats.failed }}</b></li>
+</ul>
 
 <dl class="numbers">
-<div><dt>Requests</dt><dd>{{ stats.requests }}</dd></div>
-<div><dt>p50 latency</dt><dd>{{ stats.p50_ms | round | int }} ms</dd></div>
-<div><dt>p95 latency</dt><dd>{{ stats.p95_ms | round | int }} ms</dd></div>
-<div><dt title="Total time minus time spent waiting for providers">Gateway overhead p95</dt><dd>{{ stats.overhead_p95_ms | round(1) }} ms</dd></div>
-<div><dt>Error rate (5xx)</dt><dd>{{ (stats.error_rate * 100) | round(2) }}%</dd></div>
-<div><dt title="429 limits and budgets, blocked topics, bad requests">Refused (4xx)</dt><dd>{{ stats.refused }}</dd></div>
-<div><dt>Cache hit rate</dt><dd>{{ (stats.cache_hit_rate * 100) | round(1) }}%</dd></div>
-<div><dt>Served by fallback</dt><dd>{{ (stats.fallback_rate * 100) | round(1) }}%</dd></div>
+<div><dt>p50 latency</dt><dd>{{ stats.p50_ms | round | int }}<small>ms</small></dd></div>
+<div><dt>p95 latency</dt><dd>{{ stats.p95_ms | round | int }}<small>ms</small></dd></div>
+<div><dt title="Total time minus time spent waiting for providers">Overhead p95</dt><dd>{{ stats.overhead_p95_ms | round | int }}<small>ms</small></dd></div>
+<div><dt>Error rate (5xx)</dt><dd>{{ (stats.error_rate * 100) | round(1) }}<small>%</small></dd></div>
+<div><dt>Cache hit rate</dt><dd>{{ (stats.cache_hit_rate * 100) | round(1) }}<small>%</small></dd></div>
 <div><dt>Spend</dt><dd>₹{{ "%.2f" | format(stats.spend_inr) }}</dd></div>
 </dl>
+<p>Latency counts answered requests only. Refusals take a few milliseconds and would flatter the numbers.</p>
 
-<h2>Latency over time</h2>
+<section class="block">
+<div class="head"><h2>Latency over time</h2><ul class="legend"><li><span class="dot c-p50"></span>p50</li><li><span class="dot c-p95"></span>p95</li></ul></div>
 {% set top = ((timeline | map(attribute="p95") | select | list) + [100]) | max %}
-{% set n = timeline | length %}
-<svg viewBox="0 0 1100 230" role="img" aria-label="p50 and p95 latency over the last {{ hours }} hours" style="width:100%">
-{% for share in (0, 0.5, 1) %}{% set y = 200 - share * 175 %}
-<line x1="60" x2="1040" y1="{{ y }}" y2="{{ y }}" stroke="#d5e0d5"/>
-<text x="52" y="{{ y + 4 }}" text-anchor="end" font-size="12" fill="#5b6f61">{{ (top * share) | round | int }} ms</text>{% endfor %}
-{% for key, color in [("p50", "#1f7a4d"), ("p95", "#d9822b")] %}
-{% set ns = namespace(d="", pen=False) %}
-{% for b in timeline %}{% if b[key] is not none %}{% set ns.d = ns.d ~ ("L" if ns.pen else "M") ~ (60 + loop.index0 * 980 / (n - 1)) ~ " " ~ (200 - b[key] / top * 175) ~ " " %}{% set ns.pen = True %}{% else %}{% set ns.pen = False %}{% endif %}{% endfor %}
-<path d="{{ ns.d }}" fill="none" stroke="{{ color }}" stroke-width="2"/>
-{% for b in timeline if b[key] is not none %}<circle cx="{{ 60 + (n - 1 - b.age) * 980 / (n - 1) }}" cy="{{ 200 - b[key] / top * 175 }}" r="4" fill="{{ color }}" stroke="#fff" stroke-width="1.5"/>{% endfor %}
-{% endfor %}
-{% for b in timeline if b.requests %}<rect x="{{ 60 + (n - 1 - b.age) * 980 / (n - 1) - 20 }}" y="15" width="40" height="190" fill="transparent"><title>{{ b.requests }} requests
-p50 {{ b.p50 | round | int }} ms
-p95 {{ b.p95 | round | int }} ms</title></rect>{% endfor %}
-<text x="60" y="222" font-size="12" fill="#5b6f61">{{ hours }} h ago</text><text x="1040" y="222" text-anchor="end" font-size="12" fill="#5b6f61">now</text>
-</svg>
-<div class="row"><span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#1f7a4d"/></svg> p50</span><span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#d9822b"/></svg> p95</span></div>
+<div class="chart">
+<div class="axis" aria-hidden="true"><span>{{ top | round | int }} ms</span><span>{{ (top / 2) | round | int }} ms</span><span>0</span></div>
+<div class="cols" role="img" aria-label="p50 and p95 latency per time slot over the last {{ window }}">
+{% for b in timeline %}{% if b.requests %}<div class="col" title="{{ b.requests }} requests&#10;p50 {{ b.p50 | round | int }} ms&#10;p95 {{ b.p95 | round | int }} ms"><div class="p95" style="height:{{ b.p95 / top * 100 }}%"></div><div class="p50" style="height:{{ b.p50 / top * 100 }}%"></div></div>{% else %}<div class="col empty" title="No answered requests"></div>{% endif %}{% endfor %}
+</div>
+<div class="when"><span>{{ window }} ago</span><span>now</span></div>
+</div>
+<p>Each column is {{ (hours * 60 / (timeline | length)) | round | int }} minutes. A dot means nothing was answered in that slot; hover a column for its numbers.</p>
+</section>
 
+<section class="block">
 <h2>Spend by team</h2>
-{% if stats.spend_by_team %}
-{% set most = [stats.spend_by_team[0].spend_inr, 0.000001] | max %}
-<div class="scroll"><table><tr><th>Team</th><th style="width:32%"></th><th class="num">Spend</th><th class="num">Tokens</th><th class="num">Requests</th><th class="num">Cache hits</th><th class="num">Errors</th></tr>
-{% for t in stats.spend_by_team %}<tr><td><a href="/traces?team={{ t.team | urlencode }}">{{ t.team }}</a></td><td><div class="bar" style="width:{{ t.spend_inr / most * 100 }}%"></div></td>
-<td class="num">₹{{ "%.4f" | format(t.spend_inr) }}</td><td class="num">{{ t.tokens }}</td><td class="num">{{ t.requests }}</td><td class="num">{{ (t.cache_hit_rate * 100) | round | int }}%</td><td class="num">{{ (t.error_rate * 100) | round(1) }}%</td></tr>{% endfor %}
-</table></div>
-{% else %}<p>No requests yet. Send one to /v1/chat/completions, or <a href="/agent">ask the refund agent</a>.</p>{% endif %}
+{% set real = stats.spend_by_team | rejectattr("test") | list %}
+{% set tests = stats.spend_by_team | selectattr("test") | list %}
+{% macro team_rows(rows, most) %}{% for t in rows %}<tr><td><a href="/traces?team={{ t.team | urlencode }}">{{ t.team }}</a></td><td class="barcell"><div class="bar" style="width:{{ t.spend_inr / most * 100 }}%"></div></td>
+<td class="num">₹{{ "%.4f" | format(t.spend_inr) }}</td><td class="num">{{ t.tokens }}</td><td class="num">{{ t.requests }}</td><td class="num">{{ (t.cache_hit_rate * 100) | round | int }}%</td><td class="num">{{ (t.error_rate * 100) | round(1) }}%</td></tr>{% endfor %}{% endmacro %}
+{% set head %}<tr><th>Team</th><th class="barcell"></th><th class="num">Spend</th><th class="num">Tokens</th><th class="num">Requests</th><th class="num">Cache hits</th><th class="num">Errors</th></tr>{% endset %}
+{% if real %}<div class="scroll"><table>{{ head }}{{ team_rows(real, [real[0].spend_inr, 0.000001] | max) }}</table></div>
+{% elif not tests %}<p>No requests yet. Send one to <code>/v1/chat/completions</code>, or <a href="/agent">ask the refund agent</a>.</p>{% endif %}
+{% if tests %}<details class="tests"><summary>Test teams made by <code>POST /api/eval/team</code>: {{ tests | length }} teams, ₹{{ "%.4f" | format(tests | sum(attribute="spend_inr")) }}, {{ tests | sum(attribute="requests") }} requests</summary>
+<div class="scroll"><table>{{ head }}{{ team_rows(tests, [tests[0].spend_inr, 0.000001] | max) }}</table></div></details>{% endif %}
+</section>
 
-<h2>A/B tests</h2>
-{% if stats.ab_tests %}<p>Arm A is the team's policy choice, arm B the test model. Live traffic, last {{ hours }} hours.</p>
-<div class="scroll"><table><tr><th>Team</th><th>Arm</th><th>Models that answered</th><th class="num">Requests</th><th class="num">p50</th><th class="num">p95</th><th class="num">Avg cost</th><th class="num">Errors</th><th class="num">Cache hits</th><th class="num">Fallback</th></tr>
-{% for a in stats.ab_tests %}<tr><td>{{ a.team }}</td><td>{{ a.variant }}{% if a.variant == "B" %} ({{ a.ab_model or "test ended" }}, {{ a.ab_percent }}%){% endif %}</td><td>{{ a.models or "cache" }}</td><td class="num">{{ a.requests }}</td><td class="num">{{ a.p50_ms | round | int }} ms</td><td class="num">{{ a.p95_ms | round | int }} ms</td><td class="num">₹{{ "%.5f" | format(a.avg_cost_inr) }}</td><td class="num">{{ (a.error_rate * 100) | round(1) }}%</td><td class="num">{{ (a.cache_hit_rate * 100) | round | int }}%</td><td class="num">{{ (a.fallback_rate * 100) | round | int }}%</td></tr>{% endfor %}
-</table></div>
-{% else %}<p>No A/B test is running. Set a test model and a share of traffic on a team in <a href="/teams">Teams</a>.</p>{% endif %}
-
+<section class="block">
 <h2>Providers</h2>
-<div class="row">{% for name, state in breakers.items() %}<span>{{ name }} <span class="tag {{ 'bad' if state == 'open' else 'warn' if state == 'half-open' }}">breaker {{ state }}</span></span>{% endfor %}</div>
+<p>A provider's circuit breaker opens after 5 failures in 60 seconds. While it is open the gateway skips that provider for 30 seconds, then lets one request through to test it.</p>
+<div class="row" style="margin-bottom:12px">{% for name, state in breakers.items() %}<span><strong>{{ name }}</strong> <span class="tag {{ 'bad' if state == 'open' else 'warn' if state == 'half-open' }}">breaker {{ state }}</span></span>{% endfor %}</div>
 <div class="scroll"><table><tr><th>Model</th><th>Provider</th><th class="num">Requests</th><th class="num">p50</th><th class="num">p95</th><th class="num">Spend</th></tr>
-{% for m in stats.by_model %}<tr><td>{{ m.model }}</td><td>{{ m.provider }}</td><td class="num">{{ m.requests }}</td><td class="num">{{ m.p50_ms | round | int }} ms</td><td class="num">{{ m.p95_ms | round | int }} ms</td><td class="num">₹{{ "%.4f" | format(m.spend_inr) }}</td></tr>{% endfor %}
+{% for m in stats.by_model %}<tr><td class="mono">{{ m.model }}</td><td>{{ m.provider }}</td><td class="num">{{ m.requests }}</td><td class="num">{{ m.p50_ms | round | int }} ms</td><td class="num">{{ m.p95_ms | round | int }} ms</td><td class="num">₹{{ "%.4f" | format(m.spend_inr) }}</td></tr>
+{% else %}<tr><td colspan="6">No model answered in this window.</td></tr>{% endfor %}
 </table></div>
+</section>
+
+<section class="block">
+<h2>A/B tests</h2>
+{% if stats.ab_tests %}<p>Arm A is the model the team's policy picks; arm B is the model under test. Live traffic over the last {{ window }}.</p>
+<div class="scroll"><table><tr><th>Team</th><th>Arm</th><th>Models that answered</th><th class="num">Requests</th><th class="num">p50</th><th class="num">p95</th><th class="num">Avg cost</th><th class="num">Errors</th><th class="num">Cache hits</th><th class="num">Fallback</th></tr>
+{% for a in stats.ab_tests %}<tr><td>{{ a.team }}</td><td>{{ a.variant }}{% if a.variant == "B" %} <span class="mono">({{ a.ab_model or "test ended" }}, {{ a.ab_percent }}%)</span>{% endif %}</td><td class="mono">{{ a.models or "cache" }}</td><td class="num">{{ a.requests }}</td><td class="num">{{ a.p50_ms | round | int }} ms</td><td class="num">{{ a.p95_ms | round | int }} ms</td><td class="num">₹{{ "%.5f" | format(a.avg_cost_inr) }}</td><td class="num">{{ (a.error_rate * 100) | round(1) }}%</td><td class="num">{{ (a.cache_hit_rate * 100) | round | int }}%</td><td class="num">{{ (a.fallback_rate * 100) | round | int }}%</td></tr>{% endfor %}
+</table></div>
+{% else %}<p>No A/B test is running. Pick a test model and a share of traffic for a team in <a href="/teams">Teams and keys</a>.</p>{% endif %}
+</section>
 {% endblock %}
