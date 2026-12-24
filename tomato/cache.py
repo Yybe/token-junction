@@ -20,10 +20,13 @@ def load_model():
     list(_model.embed(["warm up"]))
 
 
-async def embed(text):
+async def vector(text):
     """Costs about 5 to 10 ms of CPU. Runs in a thread, so the event loop keeps serving other requests meanwhile."""
-    vector = await asyncio.get_running_loop().run_in_executor(_threads, lambda: next(iter(_model.embed([text]))))
-    return "[" + ",".join(f"{x:.6f}" for x in vector) + "]"  # pgvector's text format
+    return await asyncio.get_running_loop().run_in_executor(_threads, lambda: next(iter(_model.embed([text]))))
+
+
+async def embed(text):
+    return "[" + ",".join(f"{x:.6f}" for x in await vector(text)) + "]"  # pgvector's text format
 
 
 def can_cache(body, had_pii):

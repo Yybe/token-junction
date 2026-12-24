@@ -54,7 +54,8 @@ Follow this with `tomato/gateway.py` open. The function names are the ones in th
    open, or its free quota is used up. Otherwise send. On 429: rest that model, try the next. On 5xx or timeout: retry
    once, then the next model. The first success wins.
 6. **`Call.finish`**: `limits.settle` swaps the estimated cost for the real cost. `tracing.emit` puts the trace on a
-   Redis stream. The trace worker writes it to Postgres a moment later.
+   Redis stream. The trace worker writes it to Postgres a moment later. If the team runs a shadow test,
+   `shadow.wanted` may pick this request, and `shadow.run` sends a copy to the shadow model in the background.
 
 If every model fails, the caller gets 503 `all_providers_failed`, in OpenAI's error format.
 
@@ -76,11 +77,12 @@ If every model fails, the caller gets 503 `all_providers_failed`, in OpenAI's er
 | `db.py` | ~20 | opens the Postgres pool and the Redis client |
 | `tracing.py` | ~30 | puts traces on the Redis stream; `in_background` runs work after the answer is sent |
 | `trace_worker.py` | ~75 | reads the stream in batches of 200 and inserts into Postgres; a bad trace is dropped, not retried forever |
-| `reports.py` | ~100 | SQL for the dashboard: p50/p95, error rate, spend per team, A/B arms, eval results |
+| `reports.py` | ~140 | SQL for the dashboard: p50/p95, error rate, spend per team, A/B arms, eval results, shadow comparison |
+| `shadow.py` | ~85 | shadow traffic (G3): copies a share of answered requests to a candidate model after the answer, stores both |
 | `control.py` | ~345 | all web pages and admin actions, plus the graders' hooks `/api/eval/team` and `/api/eval/providers` |
 | `eval_worker.py` | ~100 | takes queued eval runs from Postgres and asks every dataset question to every version × model |
 | `agent.py` | ~130 | refund agent: the LLM picks tools, but the refund rules are checked in Python (`issue_refund`) |
-| `mcp_server.py` | ~50 | three read-only tools so Claude can ask "which team spent the most yesterday?" |
+| `mcp_server.py` | ~60 | four read-only tools so Claude can ask "which team spent the most yesterday?" |
 | `seed.py` | ~50 | starting data: two internal teams, prompts, eval dataset, five mock orders |
 | `all_in_one.py` | ~65 | all services in one process, for the free Render container |
 | `schema.sql` | ~140 | every table; safe to run on every start |
@@ -90,9 +92,9 @@ If every model fails, the caller gets 503 `all_providers_failed`, in OpenAI's er
 
 | Folder | Talks to | How to run | Count |
 |---|---|---|---|
-| `tests/` | a local stack with **fake** providers (`tests/mock_provider.py`) | `./dev.sh up` then `./dev.sh test` | 98 |
-| `tests/test_contract.py` | any URL, also the live link | `BASE_URL=<url> .venv/Scripts/python -m pytest tests/test_contract.py -n 2` | 34 (part of the 98) |
-| `tests_real/` | **real** Groq and Gemini (uses free quota) | `./dev.sh real-up && ./dev.sh real` | 20 |
+| `tests/` | a local stack with **fake** providers (`tests/mock_provider.py`) | `./dev.sh up` then `./dev.sh test` | 104 |
+| `tests/test_contract.py` | any URL, also the live link | `BASE_URL=<url> .venv/Scripts/python -m pytest tests/test_contract.py -n 2` | 34 (part of the 104) |
+| `tests_real/` | **real** Groq and Gemini (uses free quota) | `./dev.sh real-up && ./dev.sh real` | 22 |
 
 The fake provider reacts to magic words in the question, for example `STALL` (hangs once) or `GOOD:{...}` (bad JSON
 first). Read the top of `tests/mock_provider.py` for the full list.
@@ -113,4 +115,5 @@ first). Read the top of `tests/mock_provider.py` for the full list.
 | trace group | ties together the several calls of one agent run |
 | eval | a test of prompt versions × models on a dataset with known right answers |
 | arm A / B | in an A/B test, A is the normal choice and B is the test model |
+| shadow model | a candidate model that gets a copy of some live requests after the answer; its answer is only compared, never returned |
 | hot path | the steps between receiving a request and sending the last byte back |

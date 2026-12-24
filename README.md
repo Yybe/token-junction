@@ -65,7 +65,7 @@ For streams the cost is only known at the end, so look it up in the trace: `/tra
 Errors use OpenAI's format. The codes: `invalid_api_key` 401, `rate_limit_exceeded` 429, `budget_exceeded` 429,
 `blocked_topic` 400, `schema_validation_failed` 502, `all_providers_failed` 503.
 
-Pages: `/` dashboard, `/traces`, `/prompts`, `/evals`, `/teams` (admin login), `/agent`.
+Pages: `/` dashboard, `/traces`, `/prompts`, `/evals`, `/shadow`, `/teams` (admin login), `/agent`.
 Reading is open because traces are redacted. Every change needs the admin login.
 
 MCP: `claude mcp add --transport http tomato $URL/mcp`, then ask "which team spent the most yesterday?"
@@ -74,6 +74,16 @@ A/B routing: on a team in `/teams`, pick a test model and a share of traffic. Re
 (`"auto"`, a route or a policy name) go to the test model at that rate; a caller that names a model always gets it.
 Each trace records its arm, and the dashboard compares the arms on p50, p95, average cost, errors, cache hits and
 fallback. The test hook accepts it too: `POST /api/eval/team {"ab_model": "gemini-3.1-flash-lite", "ab_percent": 50}`.
+
+Shadow traffic (G3): on a team in `/teams`, pick a shadow model and the share of requests to copy. After the caller has
+its answer, the gateway sends the same redacted request to the shadow model in the background and stores both answers.
+The caller never waits for the copy and never sees it. `/shadow` (and `GET /api/shadow`, and the MCP tool
+`shadow_comparison`) compares the two models on the same real questions: latency, cost per request, how often the
+answers are identical, and their meaning similarity (the cache's embeddings). Shadow calls respect the free-quota caps,
+run at most two at a time (more are skipped, not queued), skip cache hits and evals, and are not charged to the team's
+budget. Hook: `POST /api/eval/team {"shadow_model": "gemini-3.1-flash-lite", "shadow_percent": 100}`.
+
+Budget warnings: the dashboard lists teams that used 80% or more of a monthly budget (also `near_budget` in `/api/stats`).
 
 ## Run it
 
@@ -142,4 +152,4 @@ v2 writes the refund rules into the prompt. It costs about twice as much, becaus
 - Free quotas: Groq allows 100 requests per model per day, so heavy testing moves traffic to the other models
   and to Gemini. Each model has a per-minute and per-day cap in `config.py`; past it, the model is skipped.
 - Render's free plan sleeps after 15 idle minutes. `.github/workflows/keep-awake.yml` pings it every 10 minutes.
-- Shadow traffic (G3) is not built.
+- Shadow traffic doubles the provider calls of the share it copies, so keep the share small on free quotas.

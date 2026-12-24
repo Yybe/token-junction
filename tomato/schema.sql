@@ -137,3 +137,27 @@ CREATE TABLE IF NOT EXISTS refunds (
 ALTER TABLE teams ADD COLUMN IF NOT EXISTS ab_model text;  -- NULL = no test running
 ALTER TABLE teams ADD COLUMN IF NOT EXISTS ab_percent int NOT NULL DEFAULT 0 CHECK (ab_percent BETWEEN 0 AND 100);
 ALTER TABLE traces ADD COLUMN IF NOT EXISTS ab_variant text;  -- 'A' = the policy's choice, 'B' = ab_model
+
+-- Shadow traffic: a share of a team's live requests is copied to a candidate model after the answer is sent.
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS shadow_model text;  -- NULL = no shadow test
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS shadow_percent int NOT NULL DEFAULT 0 CHECK (shadow_percent BETWEEN 0 AND 100);
+CREATE TABLE IF NOT EXISTS shadow_runs (
+    trace_id        uuid PRIMARY KEY,  -- the live request's trace
+    ts              timestamptz NOT NULL DEFAULT now(),
+    team_id         int NOT NULL REFERENCES teams ON DELETE CASCADE,
+    live_model      text NOT NULL,
+    shadow_model    text NOT NULL,
+    status          int NOT NULL,  -- the shadow call's result; the live answer was 200
+    error           text,
+    live_ms         double precision NOT NULL,
+    shadow_ms       double precision,
+    live_cost_inr   double precision NOT NULL,
+    shadow_cost_inr double precision NOT NULL DEFAULT 0,  -- not charged to the team's budget
+    live_tokens     int NOT NULL,
+    shadow_tokens   int NOT NULL DEFAULT 0,
+    similarity      double precision,  -- cosine of the two answers' embeddings
+    same_answer     boolean NOT NULL DEFAULT false,  -- the same words, ignoring case and punctuation
+    live_text       text,  -- redacted
+    shadow_text     text   -- redacted
+);
+CREATE INDEX IF NOT EXISTS shadow_runs_ts ON shadow_runs (ts DESC);

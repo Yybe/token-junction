@@ -49,8 +49,9 @@ control-plane ── eval_runs table ── eval-worker ── gateway
 - [x] 9. Refund agent (M8)
 - [x] 10. Admin UI (G1), load test (G2, laptop numbers; repeat on the server), README, WALKTHROUGH
 - [x] 11a. Real Groq and Gemini locally, free-tier caps, one-container build for a free host
-- [ ] 11b. Deploy (needs approval), run contract tests against the live URL
-- [x] 12. MCP server and Hindi PII done. Shadow traffic (G3) not built
+- [x] 11b. Deploy (Render free + Supabase), contract tests against the live URL
+- [x] 12. MCP server and Hindi PII done
+- [x] 13. Shadow traffic (G3): copy after the answer, compare on /shadow; budget warnings; UI redesign
 
 ## Things the brief implies but does not say
 

@@ -105,3 +105,32 @@ async def eval_report(db, run_id):
     results = await db.fetch("SELECT version, model, item, output, correct, error FROM eval_results "
                              "WHERE run_id = $1 ORDER BY item, model, version", run_id)
     return {**dict(run), "summary": [dict(r) for r in summary], "results": [dict(r) for r in results]}
+
+
+async def shadow_report(db, hours=24):
+    """Live model versus shadow model, per team, over the last hours. Speed and cost compare only shadow calls
+    that answered; agreement compares the answers themselves."""
+    rows = await db.fetch("""
+        SELECT t.name AS team, s.live_model, s.shadow_model, count(*) AS requests,
+               count(*) FILTER (WHERE s.status = 200) AS answered,
+               avg(s.live_ms) FILTER (WHERE s.status = 200) AS live_avg_ms,
+               avg(s.shadow_ms) FILTER (WHERE s.status = 200) AS shadow_avg_ms,
+               percentile_cont(0.95) WITHIN GROUP (ORDER BY s.live_ms) FILTER (WHERE s.status = 200) AS live_p95_ms,
+               percentile_cont(0.95) WITHIN GROUP (ORDER BY s.shadow_ms) FILTER (WHERE s.status = 200) AS shadow_p95_ms,
+               coalesce(avg(s.live_cost_inr) FILTER (WHERE s.status = 200), 0) AS live_avg_cost_inr,
+               coalesce(avg(s.shadow_cost_inr) FILTER (WHERE s.status = 200), 0) AS shadow_avg_cost_inr,
+               avg(s.similarity) AS avg_similarity,
+               avg(s.same_answer::int) FILTER (WHERE s.status = 200)::float AS same_answer_rate
+        FROM shadow_runs s JOIN teams t ON t.id = s.team_id
+        WHERE s.ts > now() - make_interval(hours => $1)
+        GROUP BY t.name, s.live_model, s.shadow_model ORDER BY requests DESC LIMIT 50""", hours)
+    return [dict(r) for r in rows]
+
+
+async def shadow_runs(db, team=None, limit=30):
+    rows = await db.fetch("""
+        SELECT s.trace_id::text, s.ts, t.name AS team, s.live_model, s.shadow_model, s.status, s.error, s.live_ms,
+               s.shadow_ms, s.live_cost_inr, s.shadow_cost_inr, s.similarity, s.same_answer, s.live_text, s.shadow_text
+        FROM shadow_runs s JOIN teams t ON t.id = s.team_id WHERE ($1::text IS NULL OR t.name = $1)
+        ORDER BY s.ts DESC LIMIT $2""", team, limit)
+    return [dict(r) for r in rows]

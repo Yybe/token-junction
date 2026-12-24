@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from . import cache, config, db, guardrails, limits, prompts, providers, router, teams
+from . import cache, config, db, guardrails, limits, prompts, providers, router, shadow, teams
 from .providers import ProviderError
 from .request_format import ChatRequest
 from .tracing import emit, in_background
@@ -75,6 +75,7 @@ class Call:
         self.cost = self.provider_ms = 0.0
         self.reserved = None  # (inr, tokens) while the request runs
         self.variant = None  # A/B arm, when the team runs a test
+        self.shadow_body = None  # the redacted request, kept for a possible shadow copy
 
     def add_usage(self, model, usage, prompt_chars, output_chars):
         """Counts what the provider reports. Without a report (stream cut off) we estimate 4 characters per token."""
@@ -104,13 +105,19 @@ class Call:
         self.finished = True
         if self.reserved:
             await limits.settle(self.team["id"], *self.reserved, self.cost, self.prompt_tokens + self.completion_tokens)
+        latency_ms = (time.perf_counter() - self.started) * 1000
+        candidate = shadow.wanted(self.team, self.model, self.pinned) if status == 200 and self.shadow_body else None
+        if candidate:  # after the answer, in the background: the caller never waits for it
+            in_background(shadow.run(self.db, uuid.UUID(self.id), self.team["id"], self.shadow_body, self.model,
+                                     candidate, latency_ms, self.cost, self.prompt_tokens + self.completion_tokens,
+                                     self.response_text))
         emit({
             "id": self.id, "ts": datetime.now(timezone.utc).isoformat(), "team_id": self.team["id"],
             "trace_group": self.group, "route": self.route, "policy": self.policy,
             "provider": self.model.provider if self.model else None, "model": self.model.name if self.model else None,
             "prompt_ref": self.prompt_ref, "status": status, "error": error,
             "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens, "cost_inr": self.cost,
-            "latency_ms": (time.perf_counter() - self.started) * 1000, "provider_ms": self.provider_ms,
+            "latency_ms": latency_ms, "provider_ms": self.provider_ms,
             "streamed": self.streamed, "cache_hit": self.cache_hit, "fallback": self.fallback,
             "repaired": self.repaired, "attempts": self.attempts, "ab_variant": self.variant,
             "request_text": guardrails.redact(self.request_text)[:2000],
@@ -244,6 +251,7 @@ async def handle(call, body):
             in_background(cache.store(call.db, team, scope, question, vector, response))
 
     # 6. Provider
+    call.shadow_body = body
     if schema is not None:
         response = await complete_with_schema(call, models, body, schema)
         if remember:

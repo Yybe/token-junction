@@ -71,6 +71,9 @@ class EvalTeam(BaseModel):
     # Optional extras, not part of the graders' contract: start an A/B test on the new team.
     ab_model: str | None = None
     ab_percent: int = Field(0, ge=0, le=100)
+    # ... or a shadow test: that share of answered requests is copied to shadow_model in the background.
+    shadow_model: str | None = None
+    shadow_percent: int = Field(0, ge=0, le=100)
 
 
 def hooks_enabled():
@@ -81,12 +84,14 @@ def hooks_enabled():
 @app.post("/api/eval/team", dependencies=[Depends(hooks_enabled)])
 async def create_eval_team(team: EvalTeam | None = None, db=Depends(database)):
     team = team or EvalTeam()
-    if team.ab_model is not None and team.ab_model not in config.MODELS:
-        raise HTTPException(400, f"unknown model: {team.ab_model}")
+    for model in (team.ab_model, team.shadow_model):
+        if model is not None and model not in config.MODELS:
+            raise HTTPException(400, f"unknown model: {model}")
     team_id = await db.fetchval(
-        "INSERT INTO teams (name, policy, budget_inr, blocked_topics, ab_model, ab_percent) "
-        "VALUES ($1, 'cheapest', $2, $3, $4, $5) RETURNING id",
-        f"eval-{uuid.uuid4().hex[:8]}", team.budget_inr, team.blocked_topics, team.ab_model, team.ab_percent)
+        "INSERT INTO teams (name, policy, budget_inr, blocked_topics, ab_model, ab_percent, shadow_model, shadow_percent) "
+        "VALUES ($1, 'cheapest', $2, $3, $4, $5, $6, $7) RETURNING id",
+        f"eval-{uuid.uuid4().hex[:8]}", team.budget_inr, team.blocked_topics, team.ab_model, team.ab_percent,
+        team.shadow_model, team.shadow_percent if team.shadow_model else 0)
     return {"api_key": await teams.create_key(db, team_id, team.rpm)}
 
 
@@ -100,14 +105,30 @@ async def eval_providers():
 @app.get("/")
 async def dashboard(request: Request, hours: int = 24, db=Depends(database)):
     hours = min(max(hours, 1), 720)
-    return page(request, "dashboard.html", stats=await reports.stats(db, hours), hours=hours,
-                timeline=await reports.latency_over_time(db, hours),
+    return page(request, "dashboard.html", stats=await reports.stats(db, hours), hours=hours, budgets=await near_budget(db),
+                timeline=await reports.latency_over_time(db, hours), shadow=await reports.shadow_report(db, hours),
                 breakers={name: await breaker.state(name) for name in config.PROVIDERS})
+
+
+async def near_budget(db, share=0.8):
+    """Teams that used at least this share of a monthly budget, fullest first. Spend lives in Redis, like the gateway's."""
+    rows = await db.fetch("SELECT id, name, budget_inr, budget_tokens FROM teams "
+                          "WHERE coalesce(budget_inr, 0) > 0 OR coalesce(budget_tokens, 0) > 0")
+    spent = await limits.spent_this_month_many([row["id"] for row in rows])
+    found = []
+    for row in rows:
+        inr, tokens = spent[row["id"]]
+        used = max(inr / row["budget_inr"] if row["budget_inr"] else 0,
+                   tokens / row["budget_tokens"] if row["budget_tokens"] else 0)
+        if used >= share:
+            found.append({"team": row["name"], "used": used, "inr": inr, "budget_inr": row["budget_inr"],
+                          "tokens": tokens, "budget_tokens": row["budget_tokens"]})
+    return sorted(found, key=lambda t: -t["used"])
 
 
 @app.get("/api/stats")
 async def api_stats(hours: int = 24, db=Depends(database)):
-    return await reports.stats(db, min(max(hours, 1), 720))
+    return {**await reports.stats(db, min(max(hours, 1), 720)), "near_budget": await near_budget(db)}
 
 
 @app.get("/traces")
@@ -123,6 +144,18 @@ async def trace_page(request: Request, id: uuid.UUID, db=Depends(database)):
     if trace is None:
         raise HTTPException(404, "No such trace yet. Traces are stored about a second after the request.")
     return page(request, "trace.html", trace=trace)
+
+
+@app.get("/shadow")
+async def shadow_page(request: Request, hours: int = 24, team: str | None = None, db=Depends(database)):
+    hours = min(max(hours, 1), 720)
+    return page(request, "shadow.html", report=await reports.shadow_report(db, hours),
+                runs=await reports.shadow_runs(db, team), hours=hours, team=team)
+
+
+@app.get("/api/shadow")
+async def api_shadow(hours: int = 24, db=Depends(database)):
+    return {"hours": hours, "comparisons": await reports.shadow_report(db, min(max(hours, 1), 720))}
 
 
 @app.get("/api/traces")
@@ -175,17 +208,19 @@ async def create_team(name: str = Form(), rpm: int = Form(60), db=Depends(databa
 async def update_team(id: int, policy: str = Form(), budget_inr: str = Form(""), budget_tokens: str = Form(""),
                       blocked_topics: str = Form(""), cache_threshold: float = Form(ge=0, le=1),
                       cache_ttl_s: int = Form(ge=0), cache_enabled: bool = Form(False), ab_model: str = Form(""),
-                      ab_percent: int = Form(0, ge=0, le=100), db=Depends(database)):
+                      ab_percent: int = Form(0, ge=0, le=100), shadow_model: str = Form(""),
+                      shadow_percent: int = Form(0, ge=0, le=100), db=Depends(database)):
     if policy not in config.POLICIES:
         raise HTTPException(400, "unknown policy")
-    if ab_model and ab_model not in config.MODELS:
+    if any(m and m not in config.MODELS for m in (ab_model, shadow_model)):
         raise HTTPException(400, "unknown model")
     topics = [t.strip() for t in blocked_topics.split(",") if t.strip()]
     await db.execute("UPDATE teams SET policy = $2, budget_inr = $3, budget_tokens = $4, blocked_topics = $5, "
-                     "cache_threshold = $6, cache_ttl_s = $7, cache_enabled = $8, ab_model = $9, ab_percent = $10 "
-                     "WHERE id = $1",
+                     "cache_threshold = $6, cache_ttl_s = $7, cache_enabled = $8, ab_model = $9, ab_percent = $10, "
+                     "shadow_model = $11, shadow_percent = $12 WHERE id = $1",
                      id, policy, number_or_none(budget_inr), number_or_none(budget_tokens, int), topics,
-                     cache_threshold, cache_ttl_s, cache_enabled, ab_model or None, ab_percent if ab_model else 0)
+                     cache_threshold, cache_ttl_s, cache_enabled, ab_model or None, ab_percent if ab_model else 0,
+                     shadow_model or None, shadow_percent if shadow_model else 0)
     return back_to("/teams")
 
 

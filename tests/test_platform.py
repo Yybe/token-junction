@@ -195,7 +195,7 @@ def test_agent_answers_through_the_gateway_and_leaves_traces(http):
 
 
 def test_every_page_renders(http):
-    for path in ("/", "/?hours=1", "/traces", "/prompts", "/evals", "/agent"):
+    for path in ("/", "/?hours=1", "/traces", "/traces?tests=0", "/prompts", "/evals", "/shadow", "/agent"):
         assert http.get(path).status_code == 200, path
     assert http.get("/teams").status_code == 401
     assert http.get("/teams", auth=ADMIN).status_code == 200
@@ -301,3 +301,71 @@ def test_ab_arm_b_still_falls_back(http, new_team, chat):
 
 def test_ab_hook_rejects_unknown_model(http):
     assert http.post("/api/eval/team", json={"ab_model": "no-such-model", "ab_percent": 10}).status_code == 400
+
+
+# --- G3 shadow traffic ---
+
+def shadow_row(http, team_name, copies):
+    """The shadow report row of one team, once it has seen this many copies (they are stored in the background)."""
+    for _ in range(60):
+        rows = [r for r in http.get("/api/shadow").json()["comparisons"] if r["team"] == team_name]
+        if rows and rows[0]["requests"] >= copies:
+            return rows[0]
+        time.sleep(0.1)
+    raise AssertionError(f"shadow copies never arrived: {rows}")
+
+
+def test_shadow_copies_answered_requests_but_not_cache_hits(http, new_team, chat):
+    team = new_team(shadow_model="mock-fast", shadow_percent=100)
+    first, second = unique("what is a refund"), unique("where is my order")
+    responses = [chat(team, first), chat(team, second), chat(team, first)]
+    assert [r.status_code for r in responses] == [200, 200, 200]
+    assert {r.headers["x-tomato-model"] for r in responses[:2]} == {"mock-cheap"}  # callers get the live model
+    assert responses[2].headers["x-tomato-cache"] == "hit"
+    row = shadow_row(http, trace_of(http, responses[0])["team"], 2)
+    assert (row["live_model"], row["shadow_model"]) == ("mock-cheap", "mock-fast")
+    assert row["requests"] == row["answered"] == 2, "a cache hit has no live model call to compare"
+    assert row["same_answer_rate"] == 1.0 and row["avg_similarity"] > 0.99  # the mock answers alike on every model
+    assert row["shadow_avg_cost_inr"] > 0 and row["live_avg_ms"] > 0
+
+
+def test_failing_shadow_model_never_touches_the_live_answer(http, new_team, chat):
+    team = new_team(shadow_model="mock-broken", shadow_percent=100)
+    response = chat(team, unique("hi"))
+    assert response.status_code == 200 and response.headers["x-tomato-model"] == "mock-cheap"
+    row = shadow_row(http, trace_of(http, response)["team"], 1)
+    assert row["answered"] == 0 and row["requests"] == 1
+    assert "shadow" in http.get("/shadow").text.lower()
+
+
+def test_no_shadow_without_a_shadow_model(http, new_team, chat):
+    response = chat(new_team(), unique("hi"))
+    team_name = trace_of(http, response)["team"]
+    time.sleep(0.5)
+    assert not [r for r in http.get("/api/shadow").json()["comparisons"] if r["team"] == team_name]
+
+
+def test_shadow_hook_rejects_unknown_model(http):
+    assert http.post("/api/eval/team", json={"shadow_model": "no-such-model", "shadow_percent": 10}).status_code == 400
+
+
+def test_admin_starts_a_shadow_test_from_the_ui(http, chat):
+    name = f"ui-{uuid.uuid4().hex[:6]}"
+    key = http.post("/teams", auth=ADMIN, data={"name": name, "rpm": 60}).cookies["new_key"]
+    section = http.get("/teams", auth=ADMIN).text.split(f">{name}</h2>")[1]
+    team_id = section.split('action="/teams/')[1].split('"')[0]
+    http.post(f"/teams/{team_id}", auth=ADMIN, data={"policy": "cheapest", "cache_threshold": "0.9", "cache_ttl_s": "60",
+                                                     "shadow_model": "mock-best", "shadow_percent": "100"})
+    shown = http.get("/teams", auth=ADMIN).text.split(f">{name}</h2>")[1].split('name="shadow_model"')[1].split("</select>")[0]
+    assert "<option selected>mock-best</option>" in shown
+    assert chat({"Authorization": f"Bearer {key}"}, unique("hi")).status_code == 200
+    row = shadow_row(http, name, 1)
+    assert row["shadow_model"] == "mock-best" and row["answered"] == 1
+
+
+def test_dashboard_warns_about_teams_near_their_budget(http, new_team, chat):
+    team = new_team(budget_inr=0.0001)  # one mock answer costs about ₹0.0001, so one request fills it
+    chat(team, unique("hi"))
+    name = trace_of(http, chat(team, unique("hi again")))["team"]
+    assert name in [t["team"] for t in http.get("/api/stats").json()["near_budget"]]
+    assert "near the monthly budget" in http.get("/").text

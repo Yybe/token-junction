@@ -84,5 +84,13 @@ a wrong answer costs trust. Entries also expire (TTL per team, default 1 hour).
   moves the test model to the front of the candidate list (arm B); otherwise the policy order stands (arm A). Only the
   first choice changes, so arm B keeps every fallback and the chaos tests still pass. The arm goes into the trace, and
   `reports.ab_tests` groups live traces by arm. Online metrics = measured on real traffic, not on a dataset like evals.
-  It costs no extra provider calls, unlike shadow traffic (G3), which would double them on a free quota.
+  It costs no extra provider calls, unlike shadow traffic, which doubles them for the share it copies.
+- **How does shadow traffic work (G3)?** `Call.finish` in `gateway.py`, after the answer is complete. `shadow.wanted`
+  decides: the team has a shadow model, the share matches, the request was answered by a provider (not the cache, not an
+  eval), and fewer than two shadow calls are running (else skip, never queue). `shadow.run` then sends the already
+  redacted request to the shadow model, outside the hot path, and writes a row to `shadow_runs`: both latencies, both
+  costs, identical-answer flag and the cosine similarity of the two answers' embeddings. Shadow calls take our free-quota
+  cap but no team budget, and never touch the breaker, so a bad candidate cannot hurt live traffic. `reports.shadow_report`
+  groups it per team; `/shadow` shows the verdict (faster, cheaper, answers agree) and the answer pairs side by side.
+  Difference from A/B: A/B changes who answers real users; shadow only watches.
 - **Why do evals skip cache and fallback?** Otherwise a run for model A might measure model B or an old answer.

@@ -46,4 +46,10 @@ def build(get_db):
             "ORDER BY x.ts DESC LIMIT $1", min(max(limit, 1), 50))
         return [dict(r) for r in rows]
 
+    @server.tool()
+    async def shadow_comparison(hours: int = 24) -> list[dict]:
+        """Shadow traffic: for each team, the live model against the candidate model on the same requests.
+        Latency, cost, and how often the two gave the same answer."""
+        return await reports.shadow_report(get_db(), min(max(hours, 1), 720))
+
     return server

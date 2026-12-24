@@ -101,3 +101,12 @@ async def settle(team_id, est_inr, est_tokens, inr, tokens):
 async def spent_this_month(team_id):
     values = await redis.hgetall(budget_keys(team_id)[0])
     return float(values.get("inr", 0)), int(float(values.get("tokens", 0)))
+
+
+async def spent_this_month_many(team_ids):
+    """spent_this_month for many teams in one round trip, as {team_id: (inr, tokens)}."""
+    async with redis.pipeline() as pipe:
+        for team_id in team_ids:
+            pipe.hgetall(budget_keys(team_id)[0])
+        rows = await pipe.execute()
+    return {team_id: (float(v.get("inr", 0)), int(float(v.get("tokens", 0)))) for team_id, v in zip(team_ids, rows, strict=True)}

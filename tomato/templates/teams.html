@@ -24,6 +24,8 @@
 <label style="display:flex;align-items:center;gap:6px;color:var(--ink)"><input name="cache_enabled" type="checkbox" value="true"{% if t.cache_enabled %} checked{% endif %} style="accent-color:var(--vine)"> Cache on</label>
 <label>A/B test model <select name="ab_model"><option value="">No test</option>{% for m in models %}<option{% if m == t.ab_model %} selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
 <label>Share of traffic, % <input name="ab_percent" type="number" min="0" max="100" value="{{ t.ab_percent }}" style="width:90px"></label>
+<label>Shadow model <select name="shadow_model"><option value="">No shadow</option>{% for m in models %}<option{% if m == t.shadow_model %} selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+<label>Copied, % <input name="shadow_percent" type="number" min="0" max="100" value="{{ t.shadow_percent }}" style="width:80px"></label>
 <button>Save {{ t.name }}</button>
 </div></form>
 <h2 style="font-size:15px">Routes</h2>

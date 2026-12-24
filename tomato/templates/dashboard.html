@@ -43,6 +43,10 @@
 <p>Each column is {{ (hours * 60 / (timeline | length)) | round | int }} minutes. A dot means nothing was answered in that slot; hover a column for its numbers.</p>
 </section>
 
+{% if budgets %}<div class="note"><strong>{{ budgets | length }} team{{ "s" if budgets | length != 1 }} near the monthly budget.</strong>
+{% for b in budgets[:6] %}<br>{{ b.team }}: {{ (b.used * 100) | round | int }}% used{% if b.budget_inr %}, ₹{{ "%.2f" | format(b.inr) }} of ₹{{ "%g" | format(b.budget_inr) }}{% endif %}{% if b.budget_tokens %}, {{ b.tokens }} of {{ b.budget_tokens }} tokens{% endif %}{{ " (blocked, answers 429)" if b.used >= 1 }}{% endfor %}
+{% if budgets | length > 6 %}<br>and {{ budgets | length - 6 }} more in <a href="/teams">Teams and keys</a>.{% endif %}</div>{% endif %}
+
 <section class="block">
 <h2>Spend by team</h2>
 {% set real = stats.spend_by_team | rejectattr("test") | list %}
@@ -70,8 +74,17 @@
 <h2>A/B tests</h2>
 {% if stats.ab_tests %}<p>Arm A is the model the team's policy picks; arm B is the model under test. Live traffic over the last {{ window }}.</p>
 <div class="scroll"><table><tr><th>Team</th><th>Arm</th><th>Models that answered</th><th class="num">Requests</th><th class="num">p50</th><th class="num">p95</th><th class="num">Avg cost</th><th class="num">Errors</th><th class="num">Cache hits</th><th class="num">Fallback</th></tr>
-{% for a in stats.ab_tests %}<tr><td>{{ a.team }}</td><td>{{ a.variant }}{% if a.variant == "B" %} <span class="mono">({{ a.ab_model or "test ended" }}, {{ a.ab_percent }}%)</span>{% endif %}</td><td class="mono">{{ a.models or "cache" }}</td><td class="num">{{ a.requests }}</td><td class="num">{{ a.p50_ms | round | int }} ms</td><td class="num">{{ a.p95_ms | round | int }} ms</td><td class="num">₹{{ "%.5f" | format(a.avg_cost_inr) }}</td><td class="num">{{ (a.error_rate * 100) | round(1) }}%</td><td class="num">{{ (a.cache_hit_rate * 100) | round | int }}%</td><td class="num">{{ (a.fallback_rate * 100) | round | int }}%</td></tr>{% endfor %}
+{% for a in (stats.ab_tests | sort(attribute="requests", reverse=True))[:12] | sort(attribute="team,variant") %}<tr><td>{{ a.team }}</td><td><strong>{{ a.variant }}</strong>{% if a.variant == "B" %}<br><small class="mono" style="color:var(--muted);white-space:nowrap">{{ a.ab_model or "test ended" }}, {{ a.ab_percent }}%</small>{% endif %}</td><td class="mono">{{ a.models or "cache" }}</td><td class="num">{{ a.requests }}</td><td class="num">{{ a.p50_ms | round | int }} ms</td><td class="num">{{ a.p95_ms | round | int }} ms</td><td class="num">₹{{ "%.5f" | format(a.avg_cost_inr) }}</td><td class="num">{{ (a.error_rate * 100) | round(1) }}%</td><td class="num">{{ (a.cache_hit_rate * 100) | round | int }}%</td><td class="num">{{ (a.fallback_rate * 100) | round | int }}%</td></tr>{% endfor %}
 </table></div>
+{% if stats.ab_tests | length > 12 %}<p>Showing the 12 busiest arms of {{ stats.ab_tests | length }}. All of them are in <code>/api/stats</code>.</p>{% endif %}
 {% else %}<p>No A/B test is running. Pick a test model and a share of traffic for a team in <a href="/teams">Teams and keys</a>.</p>{% endif %}
+</section>
+
+<section class="block">
+<h2>Shadow tests</h2>
+{% if shadow %}<div class="scroll"><table><tr><th>Team</th><th>Live → candidate</th><th class="num">Copies answered</th><th class="num">Avg latency</th><th class="num">Cost per request</th><th class="num">Similarity</th></tr>
+{% for r in shadow[:5] %}<tr><td>{{ r.team }}</td><td class="mono">{{ r.live_model }} → {{ r.shadow_model }}</td><td class="num">{{ r.answered }} of {{ r.requests }}</td><td class="num">{% if r.answered %}{{ r.live_avg_ms | round | int }} → {{ r.shadow_avg_ms | round | int }} ms{% else %}–{% endif %}</td><td class="num">{% if r.answered %}₹{{ "%.5f" | format(r.live_avg_cost_inr) }} → ₹{{ "%.5f" | format(r.shadow_avg_cost_inr) }}{% else %}–{% endif %}</td><td class="num">{{ "%.2f" | format(r.avg_similarity) if r.avg_similarity is not none else "–" }}</td></tr>{% endfor %}
+</table></div><p><a href="/shadow?hours={{ hours }}">Full comparison and answer pairs</a></p>
+{% else %}<p>No shadow test is running. A shadow test copies live requests to a candidate model in the background and compares the answers. See <a href="/shadow">Shadow tests</a>.</p>{% endif %}
 </section>
 {% endblock %}
