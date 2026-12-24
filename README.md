@@ -22,6 +22,7 @@ and tool calls; the breaker opening under repeated chaos; RPM and ₹ budget 429
 cache paraphrase hit, Austria/Australia miss, negation miss, per-team isolation; phone, email, Aadhaar and PAN
 redaction (also Hindi digits) before the provider and in traces; blocked topics without the keyword; JSON-schema
 output; the refund agent end to end; all MCP tools; A/B routing splitting traffic and reporting both arms.
+Shadow traffic checked live the same day: a Groq answer copied to Gemini, stored and compared on `/shadow`.
 
 ## How it fits together
 
