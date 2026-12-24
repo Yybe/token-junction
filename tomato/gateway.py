@@ -197,6 +197,8 @@ async def handle(call, body):
     # 2. Budget. Before the cache on purpose: an exhausted team is blocked, whatever it asks.
     models = await router.candidates(call.route, call.policy,
                                      body.get("max_tokens") or body.get("max_completion_tokens"))
+    if not models:  # no provider key is configured
+        raise ApiError(503, "all_providers_failed", "No LLM provider is configured.", "service_unavailable")
     choose_ab_arm(call, models)
     if call.pinned:
         models = models[:1]
@@ -235,6 +237,7 @@ async def handle(call, body):
         cached = await cache.lookup(call.db, team, scope, question, vector)
         if cached:
             call.cache_hit = True
+            call.model, call.fallback = None, False  # a topic check may have used a model; the answer did not
             return await answer(call, cached)
 
         def remember(response):

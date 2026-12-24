@@ -38,7 +38,10 @@ async def ask(client, run, version, model, item):
         if response.status_code == 200:
             content = response.json()["choices"][0]["message"]["content"] or ""
             return content, ms, float(response.headers["x-tomato-cost-inr"]), None
-        error = response.json()["error"]["message"]
+        try:
+            error = response.json()["error"]["message"]
+        except (ValueError, KeyError, TypeError):  # not our error format, e.g. a proxy's error page
+            error = f"HTTP {response.status_code}"
         if response.status_code not in (429, 503):
             break
         await asyncio.sleep(min(float(response.headers.get("retry-after", 10)), 30))
@@ -68,20 +71,30 @@ async def main():
     await pool.execute("UPDATE eval_runs SET status = 'queued' WHERE status = 'running'")
     async with httpx.AsyncClient(base_url=config.GATEWAY_URL, headers=HEADERS, timeout=90) as client:
         while True:
-            run = await pool.fetchrow(
-                "UPDATE eval_runs SET status = 'running' WHERE id = "
-                "(SELECT id FROM eval_runs WHERE status = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *")
-            if run is None:
-                await asyncio.sleep(1)
-                continue
-            status, error = "done", None
             try:
-                await execute(pool, client, run)
-            except Exception as failure:
-                logging.exception("eval run %s failed", run["id"])
-                status, error = "failed", repr(failure)[:300]
-            await pool.execute("UPDATE eval_runs SET status = $2, error = $3, finished_at = now() WHERE id = $1",
-                               run["id"], status, error)
+                await take_one(pool, client)
+            except Exception:
+                # The database went away for a moment (hosted Postgres drops idle connections). Keep the worker alive.
+                logging.exception("eval worker could not reach the database, trying again")
+                await asyncio.sleep(5)
+
+
+async def take_one(pool, client):
+    """Runs the oldest queued eval run, or waits a second if there is none."""
+    run = await pool.fetchrow(
+        "UPDATE eval_runs SET status = 'running' WHERE id = "
+        "(SELECT id FROM eval_runs WHERE status = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *")
+    if run is None:
+        await asyncio.sleep(1)
+        return
+    status, error = "done", None
+    try:
+        await execute(pool, client, run)
+    except Exception as failure:
+        logging.exception("eval run %s failed", run["id"])
+        status, error = "failed", repr(failure)[:300]
+    await pool.execute("UPDATE eval_runs SET status = $2, error = $3, finished_at = now() WHERE id = $1",
+                       run["id"], status, error)
 
 
 if __name__ == "__main__":

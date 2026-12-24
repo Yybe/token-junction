@@ -25,6 +25,8 @@ output; the refund agent end to end; all MCP tools; A/B routing splitting traffi
 
 ## How it fits together
 
+New to the code? Read `CODE_GUIDE.md` (what is where, one request step by step), then `WALKTHROUGH.md` (why).
+
 ```
 client ── Caddy ──┬─ /v1/*     gateway        (hot path) ── Groq, Gemini
                   ├─ /agent*   refund-agent   ── calls the gateway like any other team
@@ -37,7 +39,7 @@ control-plane ── eval_runs table ── eval-worker ── gateway
 |---|---|---|
 | gateway | `tomato/gateway.py` | the hot path, start reading here |
 | control-plane | `tomato/control.py` | teams, keys, budgets, prompts, dashboard, test hooks, MCP |
-| trace-worker | `tomato/trace_worker.py` | Redis Stream to Postgres, in batches |
+| trace-worker | `tomato/trace_worker.py` | Redis Stream to Postgres, in batches; drops a trace Postgres refuses |
 | eval-worker | `tomato/eval_worker.py` | runs datasets through prompt versions and models |
 | refund-agent | `tomato/agent.py` | the reference app |
 

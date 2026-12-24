@@ -88,6 +88,23 @@ def test_traces_hold_no_pii(http, new_team, chat):
     assert "9876543210" not in json.dumps(trace)
 
 
+def test_one_unstorable_trace_does_not_block_the_others(http, new_team, chat):
+    # Postgres refuses the NUL character in text. A single such request must not stop tracing for everyone.
+    team = new_team()
+    assert chat(team, unique("hi \u0000 there")).status_code == 200
+    assert trace_of(http, chat(team, unique("after the NUL")))["status"] == 200
+
+
+def test_cache_hit_reports_cache_even_after_a_topic_check(http, new_team, chat):
+    team = new_team(blocked_topics=["politics"])
+    question = unique("How do I cook tomato soup?")
+    assert chat(team, question).headers["x-tomato-cache"] == "miss"
+    time.sleep(0.5)  # the answer is stored in the background
+    hit = chat(team, question)
+    assert hit.headers["x-tomato-cache"] == "hit"
+    assert hit.headers["x-tomato-provider"] == "cache" and hit.headers["x-tomato-model"] == "cache"
+
+
 def test_schema_is_repaired_once_and_both_calls_are_charged(http, new_team, chat):
     body = {"response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {
         "type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}}}}
