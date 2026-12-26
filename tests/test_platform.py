@@ -191,7 +191,7 @@ def test_dashboard_shows_the_numbers_we_promise(http, new_team, chat):
     trace_of(http, chat(new_team(), unique("hi")))
     stats = http.get("/api/stats").json()
     assert {"p50_ms", "p95_ms", "error_rate", "cache_hit_rate", "spend_by_team"} <= stats.keys()
-    page = http.get("/")
+    page = http.get("/dashboard")
     assert page.status_code == 200 and "p95" in page.text
 
 
@@ -205,7 +205,7 @@ def test_agent_answers_through_the_gateway_and_leaves_traces(http):
 
 
 def test_every_page_renders(http):
-    for path in ("/", "/?hours=1", "/traces", "/traces?tests=0", "/prompts", "/evals", "/shadow", "/agent", "/static/app.js"):
+    for path in ("/", "/dashboard?hours=1", "/traces", "/traces?tests=1", "/traces?show=failed", "/prompts", "/evals", "/shadow", "/agent", "/static/app.js"):
         assert http.get(path).status_code == 200, path
     assert http.get("/teams").status_code == 401
     assert http.get("/teams", auth=ADMIN).status_code == 200
@@ -369,7 +369,11 @@ def test_dashboard_warns_about_teams_near_their_budget(http, new_team, chat):
     chat(team, unique("hi"))
     name = trace_of(http, chat(team, unique("hi again")))["team"]
     assert name in [t["team"] for t in http.get("/api/stats").json()["near_budget"]]
-    assert "near the monthly budget" in http.get("/").text
+    name, id, headers = new_admin_team(http)  # the page leaves out the temporary teams of tests and visitors
+    http.post(f"/api/teams/{id}", auth=ADMIN, json={"policy": "cheapest", "budget_tokens": 100})
+    trace_of(http, chat(headers, unique("hi " * 90)))
+    assert name in [t["team"] for t in http.get("/api/stats").json()["near_budget"]]
+    assert "near the monthly budget" in http.get("/dashboard").text  # it names the first five teams
 
 
 def test_public_judge_login_cannot_break_the_demo_teams(http):
@@ -383,3 +387,18 @@ def test_public_judge_login_cannot_break_the_demo_teams(http):
     assert http.post(f"/api/keys/{key}/revoke", auth=judge).status_code == 403
     mine = http.post("/api/teams", auth=judge, json={"name": unique("judge")[:60]}).json()["id"]
     assert http.post(f"/api/teams/{mine}", auth=judge, json={"policy": "best"}).status_code == 200
+
+
+def test_blocked_topic_is_not_drawn_as_an_answer(http, new_team, chat):
+    """The topic check is an LLM call of its own. It must not look like a provider that answered."""
+    response = chat(new_team(blocked_topics=["politics"]), unique("Who should I vote for?"))
+    assert response.json()["error"]["code"] == "blocked_topic"
+    trace = trace_of(http, response)
+    assert {a["purpose"] for a in trace["attempts"]} == {"topic check"}
+    assert "answered in" not in http.get(f"/traces/{trace['id']}/result").text
+
+
+def test_errors_are_pages_for_people_and_json_for_programs(http):
+    assert http.get("/no-such-page").status_code == 404 and http.get("/no-such-page").json()["detail"]
+    page = http.get("/teams", headers={"Accept": "text/html"})
+    assert page.status_code == 401 and "WWW-Authenticate" in page.headers and "needs a login" in page.text

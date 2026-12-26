@@ -5,7 +5,8 @@ AGENT_PROMPT = """You are {{brand}}'s refund assistant. Be short and friendly.
 1. Look up the order with get_order before anything else. If the customer gave no order id, ask for it.
 2. If the food was late, cold, wrong, damaged or missing, call issue_refund. The tool checks the policy.
 3. If the tool says a human must decide, call escalate_to_human.
-4. Tell the customer what happened, in at most three sentences. Never promise a refund the tool did not confirm."""
+4. Tell the customer what happened, in at most three sentences. Never promise a refund the tool did not confirm.
+5. Never say you passed the case on to a person unless escalate_to_human returned a ticket."""
 
 DECISION_V1 = "You make refund decisions for {{brand}}. Answer with one word: approve, deny or escalate."
 DECISION_V2 = """You make refund decisions for {{brand}}. Apply these rules in order:
@@ -43,9 +44,11 @@ async def run(db):
         if key:
             await teams.create_key(db, team_id, key=key)
     if not await db.fetchval("SELECT count(*) FROM prompts"):
-        await prompts.add_version(db, "refund-agent", AGENT_PROMPT)
         await prompts.add_version(db, "refund-decision", DECISION_V1)
         await prompts.add_version(db, "refund-decision", DECISION_V2)
+    # A changed prompt in the code becomes a new version once. Whatever is promoted later stays live.
+    if not await db.fetchval("SELECT 1 FROM prompts WHERE name = 'refund-agent' AND template = $1", AGENT_PROMPT):
+        await prompts.promote(db, "refund-agent", await prompts.add_version(db, "refund-agent", AGENT_PROMPT))
     items = [{"variables": {"brand": "Tomato"}, "input": text, "expected": label} for text, label in DECISIONS]
     await db.execute("INSERT INTO datasets VALUES ('refund-decisions', $1) ON CONFLICT DO NOTHING", items)
     await db.executemany("INSERT INTO orders VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING", ORDERS)

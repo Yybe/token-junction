@@ -1,9 +1,9 @@
 {% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Traces{% endblock %}
 {% block main %}
 <h1>Traces</h1>
-<div class="head">
-<p>{% if group %}Every call of agent run <code>{{ group }}</code>.{% elif team %}Requests from team <strong>{{ team }}</strong>.{% else %}The latest 100 requests. A background worker stores each trace about a second after the answer, so tracing never slows a request. Personal data is removed first.{% endif %}</p>
-{% if group or team %}<a href="/traces">Show all traces</a>{% else %}<nav class="seg" aria-label="Which teams"><a href="/traces"{% if tests %} aria-current="true"{% endif %}>All teams</a><a href="/traces?tests=0"{% if not tests %} aria-current="true"{% endif %}>Hide test teams</a></nav>{% endif %}
-</div>
-{{ m.departures(traces) }}
+<p>{% if group %}Every call of agent run <code>{{ group }}</code>. <a href="/traces">Show all traces</a>{% elif team %}Requests from team <strong>{{ team }}</strong>. <a href="/traces">Show all teams</a>{% else %}The latest requests. The six dots are the checks a request passed, the last one is the provider. Personal data is removed before anything is stored.{% endif %}</p>
+{% if not group %}{% set keep = ("&team=" ~ team | urlencode if team) ~ ("&tests=1" if tests) %}
+<div class="head"><nav class="seg" aria-label="How it ended">{% for key, label in [("all", "All"), ("fallback", "Fallback"), ("cache", "Cache"), ("refused", "Refused"), ("failed", "Failed")] %}<a href="/traces?show={{ key }}{{ keep }}"{% if key == show %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+{% if not team %}<a href="/traces?show={{ show }}{{ "&tests=1" if not tests }}">{{ "Hide" if tests else "Show" }} automated tests and evals</a>{% endif %}</div>{% endif %}
+{{ m.trace_rows(traces) }}
 {% endblock %}

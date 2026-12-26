@@ -6,19 +6,17 @@ so no clever customer message can talk the model into a refund the policy does n
 import json
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import openai
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from . import config, db
+from .pages import templates
 
 MAX_STEPS = 6
 REFUND_DAYS = 7
 AUTO_REFUND_LIMIT_INR = 1000
-templates = Jinja2Templates(Path(__file__).parent / "templates")
 llm = openai.AsyncOpenAI(base_url=config.GATEWAY_URL, api_key=config.AGENT_API_KEY or "missing", max_retries=1)
 
 

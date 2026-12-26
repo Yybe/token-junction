@@ -252,6 +252,8 @@ async def handle(call, body):
     # 6. Blocked topics, the expensive half: "who should I vote for" is politics without saying so.
     if topics and question:
         verdict = await complete(call, models, guardrails.topic_check_request(question, topics))
+        for attempt in call.attempts:
+            attempt["purpose"] = "topic check"
         if "yes" in (verdict["choices"][0]["message"]["content"] or "").lower():
             raise blocked(", ".join(topics))
 

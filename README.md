@@ -2,7 +2,7 @@
 
 An LLM gateway for 40 product teams (Scale Round 2, project TOMATO). Teams call one OpenAI-compatible URL. The gateway
 picks the model, falls back when a provider fails, enforces budgets, removes personal data, reuses answers and records
-every request. The website shows it as a railway signal panel: each request is a train, each check a station.
+every request. The website draws the route of each request like a metro line: six checks, then the provider that answered.
 
 **Live:** https://tomato-ai-gateway-wgti.onrender.com
 
@@ -19,7 +19,7 @@ How it works inside, with diagram, data model and trade-offs: [ARCHITECTURE.md](
 
 | Page | Login |
 |---|---|
-| `/` panel, `/traces`, `/agent`, `/prompts`, `/evals`, `/shadow` | none, reading is open because traces are redacted |
+| `/` try it, `/dashboard`, `/traces`, `/agent`, `/prompts`, `/evals`, `/shadow` | none, reading is open because traces are redacted |
 | `/teams`, and every change (save, promote, start a run) | user `judge`, password `all-aboard-2026` |
 | API | make a team and key with `POST /api/eval/team`, as above |
 
@@ -35,12 +35,12 @@ The judge login is public on purpose. It can do everything except change the two
 | M4 | Semantic cache | done | `cache.py` |
 | M5 | Redaction, blocked topics, JSON schema with one repair | done; names and addresses are not detected | `guardrails.py` |
 | M6 | Prompt registry, evals, promotion without a deploy | done | `/prompts`, `/evals` |
-| M7 | Traces and dashboard | done | `/`, `/traces` |
+| M7 | Traces and dashboard | done | `/dashboard`, `/traces` |
 | M8 | Refund agent on top of the gateway | done | `/agent` |
 | G1 | Admin website | done | all pages |
 | G2 | Load test, p95 overhead under 50 ms | done on a laptop, not on the small free host | below |
 | G3 | Shadow traffic | done | `/shadow` |
-| Bonus | MCP server, A/B routing, Hindi digits in redaction | done | `/mcp`, `/teams` |
+| Bonus | MCP server, A/B routing, Hindi digits in redaction | done | `/mcp`, `/shadow`, `/` |
 
 It runs on free tiers, so it is a demo and not production ready: Groq allows 100 requests per day per model.
 
@@ -123,5 +123,6 @@ The code, tests and docs were written with Claude Code (Anthropic), directed by 
 | 24 Dec | Claude Code (Opus 5.5) | deployment, A/B routing, shadow traffic, checks on the live link |
 | 26 Dec | Claude Code (Opus 5.6) | rewrite for speed and size, new website design, browser tests, docs |
 | 26 Dec | CodeRabbit | review of that rewrite: 9 findings, all fixed |
+| 26 Dec | Claude Code (Opus 5.6), two agents | critique of every page and a style study, then the current minimal design |
 
 At runtime the platform itself calls Groq and Gemini, and runs the MiniLM embedding model locally.

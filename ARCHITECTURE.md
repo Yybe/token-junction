@@ -34,7 +34,7 @@ Locally each service has its own container behind Caddy. The free host gives us 
 2. `router.py` and `breaker.py`: which model answers, and what happens when it fails.
 3. `limits.py`: requests per minute, budgets, and our own caps that keep us on the free tiers.
 4. `cache.py` and `guardrails.py`: when an answer may be reused, what is removed, what is refused.
-5. `control.py` and `reports.py`: the pages and the SQL behind them.
+5. `control.py`, `reports.py` and `pages.py`: the endpoints, the SQL, and how a trace becomes a drawn route.
 
 The rest is small: `providers.py` (HTTP to Groq and Gemini), `prompts.py`, `teams.py`, `tracing.py`, `shadow.py`,
 `config.py` (settings and model catalog), `request_format.py`, `seed.py` (demo data), `mcp_server.py`, `db.py`.

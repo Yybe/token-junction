@@ -12,13 +12,16 @@
 {% block head %}{% endblock %}
 </head>
 <body>
+<a class="skip" href="#main">Skip to the content</a>
 <header class="top"><div>
 <a class="sign" href="/"><span lang="hi">टोकन जंक्शन</span>Token Junction</a>
 <nav aria-label="Main">
-{% for href, label in [("/", "Panel"), ("/traces", "Traces"), ("/agent", "Refund agent"), ("/prompts", "Prompts"), ("/evals", "Evals"), ("/shadow", "Shadow tests"), ("/teams", "Teams and keys")] %}
+{% for href, label in [("/", "Try it"), ("/dashboard", "Dashboard"), ("/traces", "Traces"), ("/agent", "Refund agent"), ("/prompts", "Prompts"), ("/evals", "Evals"), ("/shadow", "Experiments"), ("/teams", "Teams")] %}
 <a href="{{ href }}"{% if request.url.path == href or (href == "/traces" and request.url.path.startswith("/traces/")) %} aria-current="page"{% endif %}>{{ label }}</a>
 {% endfor %}
 </nav></div></header>
-<main>{% block main %}{% endblock %}</main>
+<main id="main">{% block main %}{% endblock %}</main>
+<footer><div><span>Anyone may look. Saving changes needs a login{% if judge_password %}: user <code>judge</code>, password <code>{{ judge_password }}</code>{% endif %}.</span>
+<nav aria-label="More"><a href="{{ repo }}">Code</a><a href="{{ repo }}/blob/main/ARCHITECTURE.md">How it works</a><a href="/docs">Admin API</a></nav></div></footer>
 </body>
 </html>

@@ -1,13 +1,17 @@
 {% macro window(hours) %}{{ "hour" if hours == 1 else "7 days" if hours == 168 else hours ~ " hours" }}{% endmacro %}
 {% macro windows(path, hours) %}<nav class="seg" aria-label="Time window">{% for h, label in [(1, "1 hour"), (24, "24 hours"), (168, "7 days")] %}<a href="{{ path }}?hours={{ h }}"{% if h == hours %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>{% endmacro %}
 
-{% macro departures(traces) %}
-<div class="scroll departures"><table>
-<tr><th>Time (UTC)</th><th>Team</th><th class="wide">Asked for</th><th>Answered by</th><th class="num">Took</th><th class="num wide">Cost</th><th>Remarks</th></tr>
-{% for t in traces %}<tr>
-<td><a href="/traces/{{ t.id }}">{{ t.ts.strftime("%d %b %H:%M:%S") }}</a></td><td>{{ t.team }}</td><td class="wide">{{ t.route }}</td>
-<td>{{ (t.model or ("cache" if t.cache_hit else "nobody")).split("/")[-1] }}</td><td class="num">{{ t.latency_ms | ms }}</td><td class="num wide">{{ t.cost_inr | inr }}</td>
-<td>{% if t.status >= 500 %}<span class="cancelled">{{ t.status }} failed</span>{% elif t.status >= 400 %}<span class="cancelled">{{ t.status }} {{ (t.error or "refused").replace("_", " ")[:40] }}</span>{% elif t.cache_hit %}<span class="early">from cache</span>{% elif t.fallback %}<span class="late">diverted to {{ t.provider }}</span>{% else %}on time{% endif %}{{ ", schema repaired" if t.repaired }}{{ ", streamed" if t.streamed }}</td></tr>
-{% else %}<tr><td colspan="7">No requests yet. Send one from the panel on the home page.</td></tr>{% endfor %}
-</table></div>
+{# The large route: six checks, then the providers. r comes from pages.route(). #}
+{% macro route(r) %}<div class="route"><ol class="stops">{% for s in r.stops %}<li class="{{ s.state }}" style="--i:{{ loop.index0 }}"><b>{{ s.name }}</b><p>{{ s.note }}</p></li>{% endfor %}</ol>
+<ul class="ends" aria-label="Providers">{% for e in r.ends %}<li class="{{ e.state }}" style="--i:{{ loop.index0 }}"><b>{{ e.name }}</b><p>{{ e.note }}</p></li>{% endfor %}</ul></div>{% endmacro %}
+
+{% macro numbers(t) %}{{ t.latency_ms | ms }} in total, {{ (t.latency_ms - t.provider_ms) | ms }} of it in the gateway. {{ t.prompt_tokens + t.completion_tokens }} tokens, {{ t.cost_inr | inr }}.{% endmacro %}
+
+{% macro trace_rows(traces) %}
+<table class="list traces"><thead><tr><th>Time (IST)</th><th>Route</th><th>Result</th><th>Model</th><th>Team</th><th class="num">Took</th><th class="num">Cost</th></tr></thead><tbody>
+{% for t in traces %}{% set r = t | route %}<tr>
+<td><a href="/traces/{{ t.id }}">{{ t.ts | when }}</a></td>
+<td><span class="mini" aria-hidden="true">{% for s in r.stops %}<i class="{{ s.state }}"></i>{% endfor %}<i class="end {{ r.end }}"></i></span></td>
+<td class="{{ r.tone }}">{{ r.label }}{{ ", JSON repaired" if t.repaired }}</td><td>{{ (t.model | short) if t.status == 200 and t.model else "none" }}</td><td>{{ t.team }}</td><td class="num">{{ t.latency_ms | ms }}</td><td class="num">{{ t.cost_inr | inr }}</td></tr>
+{% else %}<tr><td colspan="7">No such requests yet. <a href="/">Send one</a> and it appears here a second later.</td></tr>{% endfor %}</tbody></table>
 {% endmacro %}

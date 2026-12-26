@@ -1,20 +1,22 @@
-{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Shadow tests{% endblock %}
-{% macro compare(new, old, less, more, same) %}{{ less if new < old else more if new > old else same }}{% endmacro %}
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Experiments{% endblock %}
 {% block main %}
-<h1>Shadow tests</h1>
-<p>Before a team switches models, the gateway can copy a share of its live requests to a candidate. The copy runs after the caller has the answer, so it adds no delay, and it is only compared, never returned. Start one for a team in <a href="/teams">Teams and keys</a>.</p>
-<section>
-<div class="head"><h2>Live model against candidate</h2>{{ m.windows("/shadow", hours) }}</div>
-{% if report %}<div class="scroll"><table><tr><th>Team</th><th>Live, then candidate</th><th class="num">Copies answered</th><th class="num">Average latency</th><th class="num">Cost per request</th><th class="num">Same words</th><th class="num">Similarity</th><th>Verdict</th></tr>
-{% for r in report %}<tr><td><a href="/shadow?team={{ r.team | urlencode }}&hours={{ hours }}">{{ r.team }}</a></td><td>{{ r.live_model }}<br>{{ r.shadow_model }}</td><td class="num">{{ r.answered }} of {{ r.requests }}</td>
-<td class="num">{{ r.live_avg_ms | ms }}<br>{{ r.shadow_avg_ms | ms }}</td><td class="num">{{ r.live_avg_cost_inr | inr }}<br>{{ r.shadow_avg_cost_inr | inr }}</td><td class="num">{{ (r.same_answer_rate or 0) | pct }}</td><td class="num">{{ "%.2f" | format(r.avg_similarity or 0) }}</td>
-<td>{% if r.answered < 5 %}too few to judge{% else %}{{ compare(r.shadow_avg_ms, r.live_avg_ms, "faster", "slower", "same speed") }}, {{ compare(r.shadow_avg_cost_inr, r.live_avg_cost_inr, "cheaper", "dearer", "same cost") }}, {{ "answers agree" if (r.avg_similarity or 0) >= 0.8 else "answers differ" }}{% endif %}</td></tr>{% endfor %}</table></div>
-{% else %}<p>No copies in the last {{ m.window(hours) }}.</p>{% endif %}
+<div class="head"><h1>Experiments</h1>{{ m.windows("/shadow", hours) }}</div>
+<p>Two ways to try a new model on real traffic. A shadow test copies requests and never shows the answer to anyone. An A/B test lets the new model answer a share of them. Start either in <a href="/teams">Teams</a>.</p>
+<section><h2>Shadow tests</h2>
+{% for r in report %}<div class="compare"><p class="verdict">{% if r.answered < enough %}Too few copies to judge {{ r.shadow_model | short }}.{% else %}{{ r.shadow_model | short }} is {{ compared(r.shadow_avg_ms, r.live_avg_ms, "faster", "slower") }} and {{ compared(r.shadow_avg_cost_inr, r.live_avg_cost_inr, "cheaper", "dearer") }}{{ " in price" if compared(r.shadow_avg_cost_inr, r.live_avg_cost_inr, "cheaper", "dearer") == "same" }}. {{ "Its answers mostly agree." if (r.avg_similarity or 0) >= 0.8 else "Its answers often differ." }}{% endif %}</p>
+<p class="soft">Team <a href="/shadow?team={{ r.team | urlencode }}&hours={{ hours }}">{{ r.team }}</a>, {{ r.answered }} of {{ r.requests }} {{ "copy" if r.requests == 1 else "copies" }} answered{% if r.avg_similarity is not none %}, similarity {{ "%.2f" | format(r.avg_similarity) }}{% endif %}</p>
+<table class="list"><thead><tr><th>Role</th><th>Model</th><th class="num">Average time</th><th class="num">Cost per request</th></tr></thead><tbody>
+<tr><td>Live</td><td>{{ r.live_model }}</td><td class="num">{{ r.live_avg_ms | ms }}</td><td class="num">{{ r.live_avg_cost_inr | inr }}</td></tr>
+<tr><td>Candidate</td><td>{{ r.shadow_model }}</td><td class="num">{{ r.shadow_avg_ms | ms }}</td><td class="num">{{ r.shadow_avg_cost_inr | inr }}</td></tr></tbody></table></div>
+{% else %}<p>No copies in the last {{ m.window(hours) }}.</p>{% endfor %}
+{% if runs %}<h3>Latest answers side by side{% if team %}, {{ team }} only{% endif %}</h3>{% if team %}<p><a href="/shadow?hours={{ hours }}">Show all teams</a></p>{% endif %}{% endif %}
+{% for s in runs %}<details{% if loop.first %} open{% endif %}><summary>{{ s.ts | when }}, {{ s.team }}, {% if s.status == 200 %}{{ "same words" if s.same_answer else "similarity %.2f" | format(s.similarity or 0) }}{% else %}candidate failed: {{ s.status }} {{ s.error }}{% endif %}</summary>
+<div class="two"><div><p class="soft">Live: {{ s.live_model }}, {{ s.live_ms | ms }}, {{ s.live_cost_inr | inr }}</p><pre>{{ s.live_text or "(empty)" }}</pre></div>
+<div><p class="soft">Candidate: {{ s.shadow_model }}, {{ s.shadow_ms | ms }}, {{ s.shadow_cost_inr | inr }}</p><pre>{{ s.shadow_text or "(no answer)" }}</pre></div></div>
+<p><a href="/traces/{{ s.trace_id }}">Trace of the live request</a></p></details>{% endfor %}
 </section>
-<section><h2>Latest pairs{% if team %} from {{ team }}{% endif %}</h2>{% if team %}<a href="/shadow?hours={{ hours }}">Show all teams</a>{% endif %}
-{% for s in runs %}<div class="pair"><p><a href="/traces/{{ s.trace_id }}">{{ s.ts.strftime("%d %b %H:%M:%S") }}</a>, team {{ s.team }}, {% if s.status == 200 %}{{ "same words" if s.same_answer else "similarity %.2f" | format(s.similarity or 0) }}{% else %}<span class="tag bad">candidate failed: {{ s.status }}</span> {{ s.error }}{% endif %}</p>
-<div><h3>Live: {{ s.live_model }}</h3><small>{{ s.live_ms | ms }}, {{ s.live_cost_inr | inr }}</small><pre>{{ s.live_text or "(empty)" }}</pre></div>
-<div><h3>Candidate: {{ s.shadow_model }}</h3><small>{{ s.shadow_ms | ms }}, {{ s.shadow_cost_inr | inr }}</small><pre>{{ s.shadow_text or "(no answer)" }}</pre></div></div>
-{% else %}<p>No pairs yet.</p>{% endfor %}
-</section>
+<section><h2>A/B tests</h2>
+{% if ab_tests %}<table class="list"><thead><tr><th>Team</th><th>Arm</th><th>Answered by</th><th class="num">Requests</th><th class="num">p50</th><th class="num">Average cost</th><th class="num">Errors</th></tr></thead><tbody>
+{% for a in ab_tests[:12] %}<tr><td>{{ a.team }}</td><td>{{ "A, the live model" if a.variant == "A" else "B, gets " ~ a.ab_percent ~ "%" }}</td><td>{{ a.models or "cache" }}</td><td class="num">{{ a.requests }}</td><td class="num">{{ a.p50_ms | ms }}</td><td class="num">{{ a.avg_cost_inr | inr }}</td><td class="num">{{ a.error_rate | pct }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<p>No A/B test in the last {{ m.window(hours) }}.</p>{% endif %}</section>
 {% endblock %}

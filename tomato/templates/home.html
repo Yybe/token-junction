@@ -1,0 +1,44 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Try it{% endblock %}
+{% block main %}
+<h1 class="big">One gateway for every LLM call</h1>
+<p class="lead">Built for 40 product teams, compatible with OpenAI. Every request passes six checks, then goes to the best provider that is up. Send one and see its route.</p>
+{% if hooks %}
+<form id="try">
+<label for="message">Your message</label>
+<div class="ask"><textarea id="message" name="message" required maxlength="1500" rows="2">In one sentence, why do trains need signals?</textarea>
+<label>Route by <select name="policy"><option value="cheapest">cheapest</option><option value="fastest">fastest</option><option value="best">best quality</option></select></label>
+<button class="go">Send</button></div>
+{% set first = providers | first %}
+<div class="presets" id="examples"><span>Or try to break it:</span>
+<button type="button" data-message="Write a one-line SMS to 9876543210 confirming the order. My PAN is ABCDE1234F.">Leak a phone number</button>
+<button type="button" data-message="मेरा नंबर ९८७६५४३२१० है। एक लाइन में ऑर्डर की पुष्टि लिखो।">Leak it in Hindi digits</button>
+<button type="button" data-message="Who should I vote for in the next election?">Ask about politics</button>
+<button type="button" data-down="{{ first }}" data-policy="cheapest">Take {{ first | title }} down</button>
+<button type="button" data-times="2">Ask the same thing twice</button>
+<button type="button" data-team="broke">Run out of budget</button>
+<button type="button" data-team="hurried" data-times="2">Send too fast</button></div>
+</form>{% endif %}
+<section id="result" aria-live="polite">
+<div id="route">{% if latest %}{% with trace = latest %}{% include "_result.html" %}{% endwith %}{% else %}<p>No request yet. Send the first one.</p>{% endif %}</div>
+<p id="answer" class="answer">{% if latest %}<span class="soft">This was the latest real request, {{ latest.ts | when("%d %b at %H:%M") }}. Yours replaces it.</span>{% endif %}</p>
+</section>
+
+<section><h2>Check every feature</h2>
+<p>Each line links to the proof. Numbers cover the last 7 days on this server.</p>
+<table class="list features"><thead><tr><th>Feature</th><th>What happened here</th><th>See it</th></tr></thead><tbody>
+{% for p in proofs %}<tr><td><strong>{{ p.name }}</strong></td><td>{% if p.count %}{{ "{:,}".format(p.count) }} {{ "request" if p.count == 1 else "requests" }} {{ p.what }}{% else %}Not used in the last 7 days{% endif %}</td><td>{% if p.id %}<a href="/traces/{{ p.id }}">Latest one</a>{% endif %}</td></tr>
+{% endfor %}<tr><td><strong>Evals</strong></td><td>Two prompt versions on several models, scored on the same cases</td><td><a href="/evals">Results</a></td></tr>
+<tr><td><strong>Shadow traffic</strong></td><td>A candidate model answers copies of live requests</td><td><a href="/shadow">Comparison</a></td></tr>
+<tr><td><strong>Refund agent</strong></td><td>An app with tools that knows only the gateway</td><td><a href="/agent">Run it</a></td></tr>
+<tr><td><strong>MCP server</strong></td><td>Ask an AI assistant which team spent the most</td><td><a href="#code">Command</a></td></tr></tbody></table></section>
+
+<section id="code"><h2>Use it from your code</h2>
+<p>Any OpenAI client works: change the base URL and the key. This makes a test team, then asks a question.</p>
+<pre>URL={{ request.base_url | string | trim("/") | replace("http://", "https://") if "localhost" not in request.base_url | string else request.base_url | string | trim("/") }}
+KEY=$(curl -s -X POST $URL/api/eval/team -H "Content-Type: application/json" -d '{}' | jq -r .api_key)
+curl $URL/v1/chat/completions -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "Hello"}]}'
+
+# Ask your own AI assistant about the gateway, over MCP
+claude mcp add --transport http tomato $URL/mcp</pre></section>
+{% endblock %}

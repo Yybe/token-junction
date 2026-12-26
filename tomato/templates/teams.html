@@ -1,35 +1,35 @@
-{% extends "base.html" %}{% block title %}Teams and keys{% endblock %}
+{% extends "base.html" %}{% block title %}Teams{% endblock %}
 {% macro options(choices, chosen) %}{% for c in choices %}<option{% if c == chosen %} selected{% endif %}>{{ c }}</option>{% endfor %}{% endmacro %}
 {% block main %}
-<h1>Teams and keys</h1>
-<p>Each team has its own keys, budget, routing policy, guardrails and cache settings. Changes reach the gateway within 5 seconds. An empty budget means no limit; budgets reset on the 1st of each month.</p>
-<section><h2>New team</h2>
+<h1>Teams</h1>
+<p>Each team has its own keys, budget and rules. Open one to change it. Changes reach the gateway within 5 seconds, and budgets start again on the 1st of each month.</p>
 <form class="row" data-post="/api/teams"><label>Team name <input name="name" required maxlength="60"></label><label>Requests per minute <input name="rpm" type="number" min="0" value="60" required></label><button>Create team and key</button></form>
-</section>
-{% for t in teams %}{% set inr, tokens = spent[t.id] %}
-<section id="team-{{ t.id }}"><div class="head"><h2>{{ t.name }}</h2>
-<span>Spent this month: {{ inr | inr }}{% if t.budget_inr is not none %} of ₹{{ "%g" | format(t.budget_inr) }}{% endif %}, {{ tokens }}{% if t.budget_tokens is not none %} of {{ t.budget_tokens }}{% endif %} tokens</span></div>
-{% if t.budget_inr %}<div class="meter"><div style="width:{{ [inr / t.budget_inr * 100, 100] | min }}%"></div></div>{% endif %}
-<details{% if not t.name.startswith("eval-") %} open{% endif %}><summary>Settings, routes and keys</summary>
-<form data-post="/api/teams/{{ t.id }}"><div class="row" style="margin-top:12px">
-<label>Routing policy <select name="policy">{{ options(policies, t.policy) }}</select></label>
-<label>Budget in ₹ <input name="budget_inr" type="number" min="0" step="any" value="{{ '%g' | format(t.budget_inr) if t.budget_inr is not none }}"></label>
-<label>Budget in tokens <input name="budget_tokens" type="number" min="0" value="{{ t.budget_tokens if t.budget_tokens is not none }}"></label>
+{% for t in teams %}{% set inr, tokens = spent.get(t.id, (0, 0)) %}
+<section class="team"><details id="team-{{ t.id }}"><summary><h2>{{ t.name }}</h2>
+<span>{{ inr | inr }}{% if t.budget_inr is not none %} of ₹{{ "%.10f" | format(t.budget_inr) | trim("0") | trim(".") or 0 }}{% endif %} spent{% if t.budget_tokens is not none %}, {{ tokens }} of {{ t.budget_tokens }} tokens{% endif %}</span><span>{{ t.policy }}</span><span>{% set active = t["keys"] | rejectattr("revoked") | list | length %}{{ active }} active {{ "key" if active == 1 else "keys" }}</span></summary>
+<form data-post="/api/teams/{{ t.id }}">
+<fieldset><legend>Routing and budget</legend><div class="row">
+<label>Policy <select name="policy">{{ options(policies, t.policy) }}</select></label>
+<label>Budget in ₹, empty for no limit <input name="budget_inr" type="number" min="0" step="any" value="{{ t.budget_inr if t.budget_inr is not none }}"></label>
+<label>Budget in tokens <input name="budget_tokens" type="number" min="0" value="{{ t.budget_tokens if t.budget_tokens is not none }}"></label></div></fieldset>
+<fieldset><legend>Guardrails and cache</legend><div class="row">
 <label>Blocked topics, comma separated <input type="text" name="blocked_topics[]" value="{{ t.blocked_topics | join(', ') }}"></label>
-<label>Cache similarity threshold <input name="cache_threshold" type="number" step="any" min="0" max="1" value="{{ t.cache_threshold }}" required></label>
+<label>Similarity needed for a hit <input name="cache_threshold" type="number" step="any" min="0" max="1" value="{{ t.cache_threshold }}" required></label>
 <label>Cache lifetime in seconds <input name="cache_ttl_s" type="number" min="0" value="{{ t.cache_ttl_s }}" required></label>
-<label class="check"><input name="cache_enabled" type="checkbox"{% if t.cache_enabled %} checked{% endif %}> Cache on</label>
+<label class="check"><input name="cache_enabled" type="checkbox"{% if t.cache_enabled %} checked{% endif %}> Cache on</label></div></fieldset>
+<fieldset><legend>Experiments</legend><div class="row">
 <label>A/B test model <select name="ab_model"><option value="">No test</option>{{ options(models, t.ab_model) }}</select></label>
 <label>A/B share, % <input name="ab_percent" type="number" min="0" max="100" value="{{ t.ab_percent }}" required></label>
 <label>Shadow model <select name="shadow_model"><option value="">No shadow</option>{{ options(models, t.shadow_model) }}</select></label>
-<label>Shadow share, % <input name="shadow_percent" type="number" min="0" max="100" value="{{ t.shadow_percent }}" required></label>
-<button>Save {{ t.name }}</button></div></form>
+<label>Shadow share, % <input name="shadow_percent" type="number" min="0" max="100" value="{{ t.shadow_percent }}" required></label></div></fieldset>
+<button>Save {{ t.name }}</button></form>
 <h3>Routes</h3>
 <p>{% for name, policy in t.routes.items() %}<code>{{ name }}</code> uses {{ policy }}{{ ", " if not loop.last }}{% else %}None. A route is a model name of the team's own, like <code>support-chat</code>, with its own policy.{% endfor %}</p>
 <form class="row" data-post="/api/teams/{{ t.id }}/routes"><label>Route name <input name="name" required placeholder="support-chat"></label><label>Policy <select name="policy">{{ options(policies, "") }}<option value="">Delete this route</option></select></label><button class="quiet">Save route</button></form>
 <h3>API keys</h3>
-{% for k in t["keys"] %}<form class="row" data-post="/api/keys/{{ k.id }}/revoke" style="margin-bottom:8px"><span><code>{{ k.prefix }}…</code> {{ k.rpm }} requests per minute</span>{% if k.revoked %}<span class="tag bad">revoked</span>{% else %}<button class="quiet">Revoke</button>{% endif %}</form>{% endfor %}
+{% for k in t["keys"] %}<form class="row key" data-post="/api/keys/{{ k.id }}/revoke" data-confirm="Revoke {{ k.prefix }}…? Every app that uses this key stops working."><span><code>{{ k.prefix }}…</code> {{ k.rpm }} requests per minute</span>{% if k.revoked %}<span class="bad">revoked</span>{% else %}<button class="quiet">Revoke</button>{% endif %}</form>{% endfor %}
 <form class="row" data-post="/api/teams/{{ t.id }}/keys"><label>Requests per minute <input name="rpm" type="number" min="0" value="60" required></label><button class="quiet">Add key</button></form>
 </details></section>
 {% endfor %}
+<p class="soft" style="margin-top:16px">{{ "{:,}".format(hidden) }} temporary teams, made by tests and by visitors of the home page, are not listed.</p>
 {% endblock %}

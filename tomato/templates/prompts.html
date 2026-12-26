@@ -1,13 +1,14 @@
 {% extends "base.html" %}{% block title %}Prompts{% endblock %}
 {% block main %}
-<h1>Prompt registry</h1>
-<p>Callers send a prompt's name and its variables. The gateway fills in the live version, so promoting a version changes every caller at once, without a deploy. Saving and promoting need a login.</p>
-{% for name, versions in prompts.items() %}
-<section><h2>{{ name }}</h2>
-{% for v in versions %}<form class="row" data-post="/api/prompts/{{ name }}/promote"><strong>Version {{ v.version }}</strong>{% if v.live %}<span class="tag">live</span>{% else %}<input type="number" name="version" value="{{ v.version }}" hidden><button class="quiet">Promote version {{ v.version }}</button>{% endif %}</form><pre>{{ v.template }}</pre>{% endfor %}
-</section>{% endfor %}
-<section><h2>Add a version</h2>
+<h1>Prompts</h1>
+<p>Apps send a prompt's name and its variables. The gateway fills in the live version, so promoting a version changes every app at once, without a deploy.</p>
+{% for name, versions in prompts.items() %}<section><h2>{{ name }}</h2><div class="two">
+{% for v in versions %}{% set score = scores[(name, v.version)] %}<div class="version"><form class="row" data-post="/api/prompts/{{ name }}/promote"><h3>Version {{ v.version }}</h3>{% if v.live %}<span class="ok">live</span>{% else %}<input type="number" name="version" value="{{ v.version }}" hidden><button class="quiet">Promote version {{ v.version }}</button>{% endif %}</form>
+<p class="soft">{% if score and score[1] >= enough %}Right in {{ score[0] | pct }} of {{ score[1] }} <a href="/evals">eval answers</a>{% else %}No eval yet{% endif %}</p>
+<pre>{% for line, new in changed_lines(v.template, versions[loop.index].template if not loop.last else none) %}{% if new %}<mark>{{ line }}</mark>{% else %}{{ line }}{% endif %}
+{% endfor %}</pre></div>{% endfor %}</div></section>{% endfor %}
+<p class="soft">Marked lines are new compared with the version before.</p>
+<details><summary>Add a version</summary>
 <form data-post="/api/prompts"><label>Prompt name. An existing name adds a new version. <input name="name" required pattern="[\w\-]{1,60}" list="names"></label><datalist id="names">{% for name in prompts %}<option>{{ name }}</option>{% endfor %}</datalist>
-<label style="margin:12px 0">Template. Put variables in double braces, like {{ "{{brand}}" }}. <textarea name="template" required></textarea></label><button>Save version</button></form>
-</section>
+<label>Template. Put variables in double braces, like {{ "{{brand}}" }}. <textarea name="template" required rows="5"></textarea></label><button>Save version</button></form></details>
 {% endblock %}

@@ -96,12 +96,3 @@ async def settle(team_id, est_inr, est_tokens, inr, tokens):
         pipe.hincrbyfloat(reserved, "inr", -est_inr)
         pipe.hincrbyfloat(reserved, "tokens", -est_tokens)
         await pipe.execute()
-
-
-async def spent_this_month(team_ids):
-    """{team_id: (inr, tokens)} in one round trip."""
-    async with redis.pipeline() as pipe:
-        for team_id in team_ids:
-            pipe.hgetall(budget_keys(team_id)[0])
-        rows = await pipe.execute()
-    return {id: (float(row.get("inr", 0)), int(float(row.get("tokens", 0)))) for id, row in zip(team_ids, rows)}

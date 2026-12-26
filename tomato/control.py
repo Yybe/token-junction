@@ -12,18 +12,16 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, field_validator
+from starlette.exceptions import HTTPException as AnyHTTPException
 
-from . import breaker, config, db, limits, mcp_server, prompts, reports, seed, teams
+from . import breaker, config, db, mcp_server, prompts, reports, seed, teams
+from .pages import templates
 
 HERE = Path(__file__).parent
-templates = Jinja2Templates(HERE / "templates")
-templates.env.filters |= {
-    "ms": lambda x: "–" if x is None else f"{x / 1000:.1f} s" if x >= 10_000 else f"{x:,.0f} ms",
-    "inr": lambda x: f"₹{x:,.2f}" if x >= 1 else f"₹{x:.5f}", "pct": lambda x: f"{x * 100:.0f}%"}
 NAME = r"^[\w-]{1,60}$"
 
 
@@ -44,6 +42,16 @@ app.mount("/static", StaticFiles(directory=HERE / "static"))
 @app.exception_handler(prompts.PromptError)
 async def on_prompt_error(request, error):
     return JSONResponse({"detail": str(error)}, 404)
+
+
+@app.exception_handler(AnyHTTPException)
+async def on_http_error(request, error):
+    """People get a page, programs get JSON."""
+    if "text/html" not in request.headers.get("accept", ""):
+        return await http_exception_handler(request, error)
+    title = {401: "This page needs a login", 404: "There is nothing here"}.get(error.status_code, "That did not work")
+    return templates.TemplateResponse(request, "error.html", {"title": title, "detail": error.detail},
+                                      status_code=error.status_code, headers=error.headers)
 
 
 def database(request: Request):
@@ -107,6 +115,7 @@ class EvalTeam(Experiments):
     # The hook is public, so a team without an explicit budget still gets a cap that protects our provider credit.
     budget_inr: float = Field(100, ge=0)
     blocked_topics: list[str] = []
+    label: Literal["eval", "visitor"] = "eval"  # "visitor" marks people trying the home page, not automated tests
 
 
 def hooks_enabled():
@@ -117,8 +126,8 @@ def hooks_enabled():
 @app.post("/api/eval/team", dependencies=[Depends(hooks_enabled)])
 async def create_eval_team(team: EvalTeam | None = None, db=Depends(database)):
     team = team or EvalTeam()
-    id = await db.fetchval("INSERT INTO teams (name) VALUES ($1) RETURNING id", f"eval-{uuid.uuid4().hex[:8]}")
-    await save_team(db, id, team.model_dump(exclude={"rpm"}))
+    id = await db.fetchval("INSERT INTO teams (name) VALUES ($1) RETURNING id", f"{team.label}-{uuid.uuid4().hex[:8]}")
+    await save_team(db, id, team.model_dump(exclude={"rpm", "label"}))
     return {"api_key": await teams.create_key(db, id, team.rpm)}
 
 
@@ -130,21 +139,27 @@ async def eval_providers():
 # --- Dashboard and traces ------------------------------------------------------------------------
 
 @app.get("/")
+async def home(request: Request, db=Depends(database)):
+    return page(request, "home.html", hooks=config.EVAL_HOOKS, providers=list(config.PROVIDERS),
+                latest=next(iter(await reports.traces(db, limit=1, hide_tests=True)), None),
+                proofs=await reports.proofs(db, 168))
+
+
+@app.get("/dashboard")
 async def dashboard(request: Request, hours: int = Depends(last_hours), db=Depends(database)):
     return page(request, "dashboard.html", stats=await reports.stats(db, hours), hours=hours,
-                budgets=await near_budget(db), timeline=await reports.latency_over_time(db, hours),
-                shadow=await reports.shadow_report(db, hours), latest=await reports.traces(db, limit=8),
-                hooks=config.EVAL_HOOKS, breakers={name: await breaker.state(name) for name in config.PROVIDERS})
+                budgets=[t for t in await near_budget(db) if not t["team"].startswith(("eval-", "visitor-"))], timeline=await reports.latency_over_time(db, hours),
+                breakers={name: await breaker.state(name) for name in config.PROVIDERS})
 
 
 async def near_budget(db, share=0.8):
-    """Teams that used at least this share of a monthly budget, fullest first. Spend lives in Redis, like the gateway's."""
+    """Teams that used at least this share of a monthly budget, fullest first."""
     rows = await db.fetch("SELECT id, name AS team, budget_inr, budget_tokens FROM teams "
                           "WHERE budget_inr > 0 OR budget_tokens > 0")
-    spent = await limits.spent_this_month([row["id"] for row in rows])
+    spent = await reports.spent_this_month(db)
     found = []
     for row in rows:
-        inr, tokens = spent[row["id"]]
+        inr, tokens = spent.get(row["id"], (0, 0))
         used = max(inr / (row["budget_inr"] or float("inf")), tokens / (row["budget_tokens"] or float("inf")))
         if used >= share:
             found.append({**dict(row), "used": used, "inr": inr, "tokens": tokens})
@@ -157,10 +172,11 @@ async def api_stats(hours: int = Depends(last_hours), db=Depends(database)):
 
 
 @app.get("/traces")
-async def traces_page(request: Request, group: str | None = None, team: str | None = None, tests: bool = True,
-                      db=Depends(database)):
-    return page(request, "traces.html", traces=await reports.traces(db, group, team, hide_tests=not tests),
-                group=group, team=team, tests=tests)
+async def traces_page(request: Request, group: str | None = None, team: str | None = None, tests: bool = False,
+                      show: Literal[tuple(reports.SHOW)] = "all", db=Depends(database)):
+    hide_tests = not (tests or group or team)
+    return page(request, "traces.html", group=group, team=team, tests=tests, show=show,
+                traces=await reports.traces(db, group, team, 50, hide_tests, show))
 
 
 @app.get("/api/traces")
@@ -180,6 +196,12 @@ async def trace_page(request: Request, id: uuid.UUID, db=Depends(database)):
     return page(request, "trace.html", trace=await api_trace(id, db))
 
 
+@app.get("/traces/{id}/result")
+async def trace_result(request: Request, id: uuid.UUID, db=Depends(database)):
+    """The drawn route of one request, as a piece of HTML for the home page."""
+    return page(request, "_result.html", trace=await api_trace(id, db), providers=list(config.PROVIDERS))
+
+
 @app.get("/api/shadow")
 async def api_shadow(hours: int = Depends(last_hours), db=Depends(database)):
     return {"hours": hours, "comparisons": await reports.shadow_report(db, hours)}
@@ -188,7 +210,7 @@ async def api_shadow(hours: int = Depends(last_hours), db=Depends(database)):
 @app.get("/shadow")
 async def shadow_page(request: Request, hours: int = Depends(last_hours), team: str | None = None, db=Depends(database)):
     return page(request, "shadow.html", report=await reports.shadow_report(db, hours),
-                runs=await reports.shadow_runs(db, team), hours=hours, team=team)
+                ab_tests=await reports.ab_tests(db, hours), runs=await reports.shadow_runs(db, team), hours=hours, team=team)
 
 
 # --- Teams, keys, budgets, policies ---------------------------------------------------------------
@@ -229,8 +251,10 @@ async def teams_page(request: Request, db=Depends(database)):
                        'revoked', k.revoked) ORDER BY k.id), '[]') FROM api_keys k WHERE k.team_id = t.id) AS keys,
                     (SELECT coalesce(jsonb_object_agg(r.name, r.policy), '{}') FROM routes r
                        WHERE r.team_id = t.id) AS routes
-        FROM teams t ORDER BY t.name LIKE 'eval-%', t.id DESC LIMIT 60""")
-    return page(request, "teams.html", teams=rows, spent=await limits.spent_this_month([r["id"] for r in rows]),
+        FROM teams t WHERE t.name !~ '^(eval|visitor)-' ORDER BY t.name IN ('refund-agent', 'evals') DESC, t.id DESC
+        LIMIT 60""")
+    hidden = await db.fetchval("SELECT count(*) FROM teams WHERE name ~ '^(eval|visitor)-'")
+    return page(request, "teams.html", teams=rows, hidden=hidden, spent=await reports.spent_this_month(db),
                 policies=config.POLICIES, models=list(config.MODELS))
 
 
@@ -290,7 +314,7 @@ async def api_prompts(db=Depends(database)):
 
 @app.get("/prompts")
 async def prompts_page(request: Request, db=Depends(database)):
-    return page(request, "prompts.html", prompts=await api_prompts(db))
+    return page(request, "prompts.html", prompts=await api_prompts(db), scores=await reports.prompt_scores(db))
 
 
 @app.post("/api/prompts", dependencies=ADMIN)
@@ -363,6 +387,5 @@ async def evals_page(request: Request, db=Depends(database)):
 
 
 # --- MCP ------------------------------------------------------------------------------------------
-# Mounted last and at the root: it only answers /mcp, and every route above is matched first.
 mcp = mcp_server.build(lambda: app.state.db)
-app.mount("/", mcp.streamable_http_app())
+app.router.routes.extend(mcp.streamable_http_app().routes)  # only /mcp

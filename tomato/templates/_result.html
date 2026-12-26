@@ -1,0 +1,4 @@
+{% import "_macros.html" as m %}{% set r = trace | route(providers) %}
+{{ m.route(r) }}
+<p class="verdict {{ r.tone }}">{{ r.headline }}{% if r.removed %} {{ r.removed | join(", ") }} removed before any provider saw the text.{% endif %}</p>
+<p class="soft">{{ m.numbers(trace) }} <a href="/traces/{{ trace.id }}">Open this trace</a></p>

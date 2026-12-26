@@ -1,21 +1,19 @@
-{% extends "base.html" %}{% block title %}Trace{% endblock %}
-{% block main %}
-<h1>{{ "Answered from the cache" if trace.cache_hit else "Stopped: " ~ (trace.error or "refused").replace("_", " ")[:60] if trace.status >= 400 else "Answered by " ~ trace.model.split("/")[-1] }}</h1>
-<p>Team {{ trace.team }} asked for <code>{{ trace.route }}</code>, routed by <strong>{{ trace.policy }}</strong>{% if trace.prompt_ref %}, with prompt <code>{{ trace.prompt_ref }}</code>{% endif %}{% if trace.ab_variant %}, in A/B arm {{ trace.ab_variant }}{% endif %}, on {{ trace.ts.strftime("%d %b %Y at %H:%M:%S") }} UTC.{% if trace.trace_group %} Part of <a href="/traces?group={{ trace.trace_group | urlencode }}">agent run {{ trace.trace_group }}</a>.{% endif %}</p>
-<div class="panel"><div id="panel"></div></div>
-<script>
-const trace = {{ {"team": trace.team, "error": trace.error, "cache_hit": trace.cache_hit, "attempts": trace.attempts, "request_text": trace.request_text} | tojson }};
-drawPanel($("panel"), Object.fromEntries(trace.attempts.map((attempt) => [attempt.provider, "closed"])), trace);
-</script>
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Trace{% endblock %}
+{% macro marked(text) %}{{ text | escape | replace("[PHONE]", "<mark>[PHONE]</mark>" | safe) | replace("[EMAIL]", "<mark>[EMAIL]</mark>" | safe) | replace("[AADHAAR]", "<mark>[AADHAAR]</mark>" | safe) | replace("[PAN]", "<mark>[PAN]</mark>" | safe) }}{% endmacro %}
+{% block main %}{% set r = trace | route %}
+<p class="back"><a href="/traces">All traces</a>{% if trace.trace_group %}, <a href="/traces?group={{ trace.trace_group | urlencode }}">the other calls of this agent run</a>{% endif %}</p>
+<h1 class="{{ r.tone }}">{{ r.headline }}</h1>
+<p>Team {{ trace.team }} asked for <code>{{ trace.route }}</code>, routed by <strong>{{ trace.policy }}</strong>{% if trace.prompt_ref %}, with prompt <code>{{ trace.prompt_ref }}</code>{% endif %}{% if trace.ab_variant %}, in A/B arm {{ trace.ab_variant }}{% endif %}, {{ trace.ts | when("%d %b %Y at %H:%M:%S") }} IST.{% if trace.repaired %} The first answer did not match the JSON schema and was repaired once.{% endif %}</p>
 <dl class="facts">
-<div><dt>Status</dt><dd>{{ trace.status }}</dd></div><div><dt>Total time</dt><dd>{{ trace.latency_ms | ms }}</dd></div>
-<div><dt>Waiting for providers</dt><dd>{{ trace.provider_ms | ms }}</dd></div><div><dt>Gateway's own time</dt><dd>{{ (trace.latency_ms - trace.provider_ms) | ms }}</dd></div>
-<div><dt>Tokens in and out</dt><dd>{{ trace.prompt_tokens }} + {{ trace.completion_tokens }}</dd></div><div><dt>Cost</dt><dd>{{ trace.cost_inr | inr }}</dd></div>
-</dl>
-{% if trace.attempts %}<section><h2>Every attempt{{ ", with one schema repair" if trace.repaired }}</h2>
-<div class="scroll"><table><tr><th>Try</th><th>Model</th><th>Provider</th><th>Result</th><th class="num">Time</th></tr>
-{% for a in trace.attempts %}<tr><td>{{ loop.index }}</td><td>{{ a.model }}</td><td>{{ a.provider }}</td><td>{% if a.skipped %}<span class="tag warn">skipped, {{ a.skipped }}</span>{% elif a.status == 200 %}<span class="tag">answered</span>{% else %}<span class="tag bad">{{ a.status }}</span> {{ a.error }}{% endif %}</td><td class="num">{{ a.ms | ms if a.ms is defined }}</td></tr>{% endfor %}</table></div></section>{% endif %}
-{% if trace.request_text %}<section><h2>Question, as the provider saw it</h2><pre>{{ trace.request_text }}</pre></section>{% endif %}
-{% if trace.response_text %}<section><h2>Answer</h2><pre>{{ trace.response_text }}</pre></section>{% endif %}
-<p class="soft">Request id <code>{{ trace.id }}</code></p>
+<div><dt>Status</dt><dd>{{ trace.status }}</dd></div><div><dt>Total time</dt><dd>{{ trace.latency_ms | ms }}</dd></div><div><dt>Added by the gateway</dt><dd>{{ (trace.latency_ms - trace.provider_ms) | ms }}</dd></div>
+<div><dt>Tokens in and out</dt><dd>{{ trace.prompt_tokens }} + {{ trace.completion_tokens }}</dd></div><div><dt>Cost</dt><dd>{{ trace.cost_inr | inr }}</dd></div></dl>
+<section>{{ m.route(r) }}</section>
+<section><h2>Where the time went</h2>
+{% macro bar(name, what, ms, tone) %}<div><span>{{ name }}</span><span class="{{ tone }}">{{ what }}</span><span class="meter"><i class="{{ tone }}" style="width:{{ [ms / ([trace.latency_ms, 1] | max) * 100, 100] | min }}%"></i></span><span class="num">{{ ms | ms }}</span></div>{% endmacro %}
+<div class="bars">{{ bar("Gateway", "all checks", trace.latency_ms - trace.provider_ms, "") }}
+{% for a in trace.attempts %}{% if a.skipped %}<div><span>{{ a.model | short }}</span><span class="warn">skipped: {{ a.skipped }}</span><span></span><span></span></div>
+{% else %}{{ bar(a.model | short, (a.purpose or "answer") if a.status == 200 else a.status ~ " " ~ a.error, a.ms or 0, "ok" if a.status == 200 else "bad") }}{% endif %}{% endfor %}</div></section>
+<section class="two">{% if trace.request_text %}<div><h2>Question, as the provider saw it</h2><pre>{{ marked(trace.request_text) }}</pre></div>{% endif %}
+{% if trace.response_text %}<div><h2>Answer</h2><pre>{{ trace.response_text }}</pre></div>{% endif %}</section>
+<p class="soft">Request <code>{{ trace.id }}</code>, <a href="/api/traces/{{ trace.id }}">as JSON</a></p>
 {% endblock %}
