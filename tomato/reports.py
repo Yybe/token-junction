@@ -63,7 +63,7 @@ PROOFS = (
     ("Monthly budgets", "error = 'budget_exceeded'", "refused because they did not fit in the budget"),
     ("Rate limits", "error = 'rate_limit_exceeded'", "refused because the team sent too many in a minute"),
     ("Streaming", "streamed AND status = 200", "streamed word by word"),
-    ("Checked JSON", "repaired", "had their JSON repaired to match the schema"),
+    ("JSON repair", "repaired", "had their JSON repaired to match the schema"),
     ("Prompt registry", "prompt_ref IS NOT NULL", "used a named prompt version"),
     ("A/B tests", "ab_variant = 'B'", "went to the test model"))
 

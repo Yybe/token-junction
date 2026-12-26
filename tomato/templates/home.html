@@ -26,7 +26,7 @@
 <section><h2>Check every feature</h2>
 <p>Each line links to the proof. Numbers cover the last 7 days on this server.</p>
 <table class="list features"><thead><tr><th>Feature</th><th>What happened here</th><th>See it</th></tr></thead><tbody>
-{% for p in proofs %}<tr><td><strong>{{ p.name }}</strong></td><td>{% if p.count %}{{ "{:,}".format(p.count) }} {{ "request" if p.count == 1 else "requests" }} {{ p.what }}{% else %}Not used in the last 7 days{% endif %}</td><td>{% if p.id %}<a href="/traces/{{ p.id }}">Latest one</a>{% endif %}</td></tr>
+{% for p in proofs %}<tr><td><strong>{{ p.name }}</strong></td><td>{% if p.count %}{{ "{:,}".format(p.count) }} {{ "request" if p.count == 1 else "requests" }} {{ p.what }}{% else %}None in the last 7 days{% endif %}</td><td>{% if p.id %}<a href="/traces/{{ p.id }}">Latest one</a>{% endif %}</td></tr>
 {% endfor %}<tr><td><strong>Evals</strong></td><td>Two prompt versions on several models, scored on the same cases</td><td><a href="/evals">Results</a></td></tr>
 <tr><td><strong>Shadow traffic</strong></td><td>A candidate model answers copies of live requests</td><td><a href="/shadow">Comparison</a></td></tr>
 <tr><td><strong>Refund agent</strong></td><td>An app with tools that knows only the gateway</td><td><a href="/agent">Run it</a></td></tr>
