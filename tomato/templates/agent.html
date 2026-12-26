@@ -20,6 +20,7 @@ $("reset").onclick = async () => { await fetch("/agent/reset", {method: "POST"})
 ask.onsubmit = async (event) => {
   event.preventDefault();
   const button = ask.querySelector(".go");
+  if (button.disabled) return; // one run at a time
   button.disabled = true;
   $("reply").textContent = "The agent is looking into it…";
   steps.replaceChildren();

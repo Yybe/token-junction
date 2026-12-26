@@ -76,7 +76,7 @@ Similarity alone is not safe: "capital of Korea" and "capital of South Korea" sc
 1. **Same team and same scope.** The scope is a hash of everything except the last question: system prompt, history,
    model, temperature, format, prompt version, blocked topics.
 2. **Same important words.** Filler and word endings are ignored, everything else must match. One extra or swapped word
-   is a miss. With words like "to" or "before" the order must match too (INR to USD).
+   is a miss. The order must match too, except when only two words are left ("reset my password").
 3. **Similar meaning.** The embeddings must reach the team's threshold (0.85 by default).
 4. **Never cached:** tools, images, personal data, and answers that were cut off. After redaction, "status for 98765…"
    and "status for 91234…" are the same text, so those must never share an answer.

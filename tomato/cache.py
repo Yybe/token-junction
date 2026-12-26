@@ -62,13 +62,16 @@ ORDER_MATTERS = set("to from than before after over into + - * / % < > =".split(
 
 
 def important_words(text):
-    """The words that decide what a question asks: no filler, light word endings, sorted unless the order matters."""
+    """The words that decide what a question asks: no filler, light word endings, sorted if there are only two.
+
+    With two words a new order is a rewording: "reset my password", "my password, how do I reset it". With more it can be
+    another question: "Can Alice access Bob's account?" is not "Can Bob access Alice's account?"."""
     text = text.lower().replace("n't", " not").replace("which city", "what")  # but Mexico City is not Mexico
     every_word = re.findall(r"[^\W_]+|[+\-*/%<>=]", text)
     words = [stem(w) for w in every_word if w not in FILLER]
     if not words:
         return every_word  # "who are you?" is all filler
-    return words if ORDER_MATTERS & set(every_word) else sorted(words)  # "INR to USD" is not "USD to INR"
+    return words if len(words) > 2 or ORDER_MATTERS & set(every_word) else sorted(words)  # "INR to USD"
 
 
 def stem(word):

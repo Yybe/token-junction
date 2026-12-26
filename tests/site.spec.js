@@ -108,8 +108,11 @@ test.describe("with a login", () => {
 
   test("evals: a run compares two versions on two models", async ({page}) => {
     await page.goto("/evals");
-    await page.getByRole("button", {name: "Start run"}).click();
     const run = page.locator("section", {hasText: /^Run \d+/}).first();
+    const newest = async () => Number((await run.count()) && (await run.getByRole("heading").textContent()).match(/\d+/)[0]);
+    const before = await newest();
+    await page.getByRole("button", {name: "Start run"}).click();
+    await expect.poll(newest).toBeGreaterThan(before); // not a run that was there already
     await expect(run.getByRole("heading")).toContainText("done", {timeout: 40_000});
     await expect(run.locator("table").first().locator("tr", {hasText: "v2"})).not.toHaveCount(0);
   });

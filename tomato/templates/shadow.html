@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Shadow tests{% endblock %}
+{% macro compare(new, old, less, more, same) %}{{ less if new < old else more if new > old else same }}{% endmacro %}
 {% block main %}
 <h1>Shadow tests</h1>
 <p>Before a team switches models, the gateway can copy a share of its live requests to a candidate. The copy runs after the caller has the answer, so it adds no delay, and it is only compared, never returned. Start one for a team in <a href="/teams">Teams and keys</a>.</p>
@@ -7,7 +8,7 @@
 {% if report %}<div class="scroll"><table><tr><th>Team</th><th>Live, then candidate</th><th class="num">Copies answered</th><th class="num">Average latency</th><th class="num">Cost per request</th><th class="num">Same words</th><th class="num">Similarity</th><th>Verdict</th></tr>
 {% for r in report %}<tr><td><a href="/shadow?team={{ r.team | urlencode }}&hours={{ hours }}">{{ r.team }}</a></td><td>{{ r.live_model }}<br>{{ r.shadow_model }}</td><td class="num">{{ r.answered }} of {{ r.requests }}</td>
 <td class="num">{{ r.live_avg_ms | ms }}<br>{{ r.shadow_avg_ms | ms }}</td><td class="num">{{ r.live_avg_cost_inr | inr }}<br>{{ r.shadow_avg_cost_inr | inr }}</td><td class="num">{{ (r.same_answer_rate or 0) | pct }}</td><td class="num">{{ "%.2f" | format(r.avg_similarity or 0) }}</td>
-<td>{% if r.answered < 5 %}too few to judge{% else %}{{ "faster" if r.shadow_avg_ms < r.live_avg_ms else "slower" }}, {{ "cheaper" if r.shadow_avg_cost_inr < r.live_avg_cost_inr else "dearer" }}, {{ "answers agree" if (r.avg_similarity or 0) >= 0.8 else "answers differ" }}{% endif %}</td></tr>{% endfor %}</table></div>
+<td>{% if r.answered < 5 %}too few to judge{% else %}{{ compare(r.shadow_avg_ms, r.live_avg_ms, "faster", "slower", "same speed") }}, {{ compare(r.shadow_avg_cost_inr, r.live_avg_cost_inr, "cheaper", "dearer", "same cost") }}, {{ "answers agree" if (r.avg_similarity or 0) >= 0.8 else "answers differ" }}{% endif %}</td></tr>{% endfor %}</table></div>
 {% else %}<p>No copies in the last {{ m.window(hours) }}.</p>{% endif %}
 </section>
 <section><h2>Latest pairs{% if team %} from {{ team }}{% endif %}</h2>{% if team %}<a href="/shadow?hours={{ hours }}">Show all teams</a>{% endif %}

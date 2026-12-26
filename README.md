@@ -58,7 +58,7 @@ npm install && npx playwright install chromium
 ./dev.sh test     # API tests
 ./dev.sh e2e      # the website in a real browser
 ./dev.sh load     # load test
-BASE_URL=<url> REAL=1 .venv/Scripts/python -m pytest tests/test_real.py -n 2   # real Groq and Gemini, about 20 calls
+BASE_URL=<url> ./dev.sh real   # real Groq and Gemini, about 20 calls
 ```
 
 **Free hosting:** `render.yaml` creates the Render service, Supabase holds the database. Set `DATABASE_URL` (session pooler,
@@ -89,7 +89,7 @@ Measured on 26 Dec 2026 on a laptop (i9-11900H, Docker Desktop). Overhead is the
 
 | Check | Result |
 |---|---|
-| Load test, 50 streams at once, fake providers, two runs | 937 requests, 0 errors, overhead p50 7 to 8 ms, p95 15 to 20 ms |
+| Load test, 50 streams at once, fake providers, two runs | 947 requests, 0 errors, overhead p50 5 ms, p95 10 to 13 ms |
 | Limited to 0.1 CPU and 512 MB like the free host, fake providers | one at a time p95 3 ms; five at once p95 456 ms |
 | Real Groq and Gemini, one container | 34 of 34 contract tests, 10 of 10 real-provider tests, overhead p95 7 ms |
 
@@ -119,5 +119,6 @@ The code, tests and docs were written with Claude Code (Anthropic), directed by 
 | 23 Dec | Claude Code (Opus 5.6, Sonnet 5.6) | plan, gateway, control plane, refund agent, tests, one-container build |
 | 24 Dec | Claude Code (Opus 5.5) | deployment, A/B routing, shadow traffic, checks on the live link |
 | 26 Dec | Claude Code (Opus 5.6) | rewrite for speed and size, new website design, browser tests, docs |
+| 26 Dec | CodeRabbit | review of that rewrite: 9 findings, all fixed |
 
 At runtime the platform itself calls Groq and Gemini, and runs the MiniLM embedding model locally.

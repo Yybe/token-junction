@@ -15,7 +15,7 @@ FORWARDED = ("messages", "tools", "tool_choice", "parallel_tool_calls", "tempera
 
 class ProviderError(Exception):
     def __init__(self, status, message, retry_after=None):
-        super().__init__(message)
+        super().__init__(message.replace("\0", ""))  # ends up in the trace, and Postgres refuses NUL characters
         self.status = status
         self.retry_after = retry_after
 

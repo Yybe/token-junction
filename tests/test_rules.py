@@ -90,7 +90,7 @@ def test_small_rewording_is_the_same_question(a, b):
     ("What is 17 + 25?", "What is 17 + 26?"), ("What is 10 - 3?", "What is 3 - 10?"), ("What is 5 + 5?", "What is 5 + 5 + 5?"),
     ("Can I cancel after delivery?", "Can I not cancel after delivery?"), ("Is Python fast?", "Is Python slow?"),
     ("Is it safe to eat raw eggs?", "Is it unsafe to eat raw eggs?"), ("Convert INR to USD", "Convert USD to INR"),
-    ("Who are you?", "How are you?"),
+    ("Who are you?", "How are you?"), ("Can Alice access Bob's account?", "Can Bob access Alice's account?"),
 ])
 def test_look_alikes_are_different_questions(a, b):
     assert important_words(a) != important_words(b)

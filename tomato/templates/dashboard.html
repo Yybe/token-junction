@@ -23,7 +23,7 @@
 <script>
 const breakers = {{ breakers | tojson }}, consoleForm = $("console");
 drawPanel($("panel"), breakers, null);
-{% if latest %}traceOf({{ latest[0].id | tojson }}).then((trace) => drawPanel($("panel"), breakers, trace));{% endif %}
+{% if latest %}traceOf({{ latest[0].id | tojson }}).then((trace) => { if (!$("facts")?.children.length) drawPanel($("panel"), breakers, trace); }); // never over a newer request{% endif %}
 if (consoleForm) {
   $("examples").onclick = ({target}) => {
     if (!target.dataset.message) return;
@@ -34,6 +34,7 @@ if (consoleForm) {
   consoleForm.onsubmit = async (event) => {
     event.preventDefault();
     const button = consoleForm.querySelector(".go");
+    if (button.disabled) return; // one request at a time
     button.disabled = true;
     try { await sendDemo(consoleForm, breakers); }
     catch (error) { $("answer").textContent = `The request did not get through: ${error.message}. Send it again.`; }

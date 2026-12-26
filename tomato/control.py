@@ -319,7 +319,8 @@ class Dataset(BaseModel):
 @app.post("/api/evals", dependencies=ADMIN)
 async def start_eval(run: NewEval, db=Depends(database)):
     for model in run.models:
-        known_model(model)
+        if not known_model(model):
+            raise HTTPException(400, "empty model name")
     if not await db.fetchval("SELECT 1 FROM datasets WHERE name = $1", run.dataset):
         raise HTTPException(400, "unknown dataset")
     for version in run.versions:

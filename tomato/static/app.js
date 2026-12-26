@@ -22,11 +22,14 @@ document.addEventListener("submit", async (event) => {
   const form = event.target, url = form.getAttribute("data-post"); // not form.dataset: a field may be named "dataset"
   if (!url) return;
   event.preventDefault();
-  const response = await fetch(url, {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(formData(form))});
-  const result = await response.json();
-  if (response.ok && !result.api_key) return location.reload();
   const message = form.querySelector("output") ?? form.appendChild(el("output"));
+  let response, result;
+  try {
+    response = await fetch(url, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(formData(form))});
+    result = await response.json();
+  } catch { message.textContent = "The server did not answer. Check your connection and try again."; return; }
+  if (response.ok && !result.api_key) return location.reload();
   if (!response.ok) {
     const detail = result.detail;
     message.textContent = Array.isArray(detail) ? detail.map((d) => `${d.loc.at(-1)}: ${d.msg}`).join("; ") : detail;
