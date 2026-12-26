@@ -1,5 +1,6 @@
 """Behaviour we can only check against the mock providers and a known admin password."""
 import json
+import re
 import time
 import uuid
 
@@ -369,3 +370,16 @@ def test_dashboard_warns_about_teams_near_their_budget(http, new_team, chat):
     name = trace_of(http, chat(team, unique("hi again")))["team"]
     assert name in [t["team"] for t in http.get("/api/stats").json()["near_budget"]]
     assert "near the monthly budget" in http.get("/").text
+
+
+def test_public_judge_login_cannot_break_the_demo_teams(http):
+    judge = ("judge", "test-judge")
+    page = http.get("/teams", auth=judge).text
+    section = page.split(">refund-agent</h2>")[1].split("<section")[0]
+    team, key = re.search(r"/api/teams/(\d+)", section)[1], re.search(r"/api/keys/(\d+)/revoke", section)[1]
+    assert http.post(f"/api/teams/{team}", auth=judge, json={"policy": "best"}).status_code == 403
+    assert http.post(f"/api/teams/{team}/routes", auth=judge, json={"name": "x", "policy": "best"}).status_code == 403
+    assert http.post(f"/api/teams/{team}/keys", auth=judge, json={}).status_code == 403
+    assert http.post(f"/api/keys/{key}/revoke", auth=judge).status_code == 403
+    mine = http.post("/api/teams", auth=judge, json={"name": unique("judge")[:60]}).json()["id"]
+    assert http.post(f"/api/teams/{mine}", auth=judge, json={"policy": "best"}).status_code == 200

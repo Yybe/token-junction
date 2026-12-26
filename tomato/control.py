@@ -59,9 +59,16 @@ def login(request: Request, given: HTTPBasicCredentials = Depends(HTTPBasic())):
     origin = request.headers.get("origin")
     if origin and urlsplit(origin).netloc != request.headers.get("host"):
         raise HTTPException(403, "cross-site request")
+    return given.username
 
 
 ADMIN = [Depends(login)]
+
+
+async def may_change_team(id: int, user=Depends(login), db=Depends(database)):
+    """The judge password is public, so that login must not be able to break the refund agent or the evals."""
+    if user == "judge" and await db.fetchval("SELECT name FROM teams WHERE id = $1", id) in ("refund-agent", "evals"):
+        raise HTTPException(403, "the judge login cannot change this team, please create your own")
 
 
 def last_hours(hours: int = 168):
@@ -235,13 +242,13 @@ async def create_team(team: NewTeam, db=Depends(database)):
     return {"id": id, "api_key": await teams.create_key(db, id, team.rpm)}
 
 
-@app.post("/api/teams/{id}", dependencies=ADMIN)
+@app.post("/api/teams/{id}", dependencies=[Depends(may_change_team)])
 async def update_team(id: int, settings: TeamSettings, db=Depends(database)):
     await save_team(db, id, settings.model_dump())
     return {"ok": True}
 
 
-@app.post("/api/teams/{id}/routes", dependencies=ADMIN)
+@app.post("/api/teams/{id}/routes", dependencies=[Depends(may_change_team)])
 async def set_route(id: int, route: Route, db=Depends(database)):
     await db.execute("DELETE FROM routes WHERE team_id = $1 AND name = $2", id, route.name.strip())
     if route.policy:
@@ -249,13 +256,14 @@ async def set_route(id: int, route: Route, db=Depends(database)):
     return {"ok": True}
 
 
-@app.post("/api/teams/{id}/keys", dependencies=ADMIN)
+@app.post("/api/teams/{id}/keys", dependencies=[Depends(may_change_team)])
 async def add_key(id: int, key: NewKey, db=Depends(database)):
     return {"api_key": await teams.create_key(db, id, key.rpm)}
 
 
-@app.post("/api/keys/{id}/revoke", dependencies=ADMIN)
-async def revoke_key(id: int, db=Depends(database)):
+@app.post("/api/keys/{id}/revoke")
+async def revoke_key(id: int, user=Depends(login), db=Depends(database)):
+    await may_change_team(await db.fetchval("SELECT team_id FROM api_keys WHERE id = $1", id), user, db)
     await db.execute("UPDATE api_keys SET revoked = true WHERE id = $1", id)
     return {"ok": True}
 

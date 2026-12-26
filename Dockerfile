@@ -16,5 +16,7 @@ CMD ["uvicorn", "tomato.gateway:app", "--host", "0.0.0.0", "--port", "8000"]
 FROM app AS free
 RUN apt-get update && apt-get install -y --no-install-recommends redis-server && rm -rf /var/lib/apt/lists/*
 ENV REDIS_URL=redis://localhost:6379/0
+# Not a secret: the public test login from the README. A JUDGE_PASSWORD set on the host replaces it.
+ENV JUDGE_PASSWORD=all-aboard-2026
 CMD redis-server --save "" --maxmemory 40mb --daemonize yes >/dev/null && \
     GATEWAY_URL=http://localhost:${PORT:-10000}/v1 exec uvicorn tomato.all_in_one:app --host 0.0.0.0 --port ${PORT:-10000} --no-access-log

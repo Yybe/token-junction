@@ -20,8 +20,10 @@ How it works inside, with diagram, data model and trade-offs: [ARCHITECTURE.md](
 | Page | Login |
 |---|---|
 | `/` panel, `/traces`, `/agent`, `/prompts`, `/evals`, `/shadow` | none, reading is open because traces are redacted |
-| `/teams`, and every change (save, promote, start a run) | user `judge`, password in the submission form |
+| `/teams`, and every change (save, promote, start a run) | user `judge`, password `all-aboard-2026` |
 | API | make a team and key with `POST /api/eval/team`, as above |
+
+The judge login is public on purpose. It can do everything except change the two teams that the demo itself runs on.
 
 ## Feature status
 

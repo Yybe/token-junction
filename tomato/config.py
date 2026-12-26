@@ -9,7 +9,8 @@ REDIS_URL = os.environ.get("REDIS_URL", "")
 DB_POOL_MAX = int(os.environ.get("DB_POOL_MAX", "5"))
 GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://gateway:8000/v1")
 EVAL_HOOKS = os.environ.get("EVAL_HOOKS") == "1"
-# Two logins with the same rights. "judge" is the test login for graders; without a password a login does not exist.
+# "judge" is the public test login. It can do everything except change our own two teams, which the demo depends on.
+# Without a password a login does not exist.
 LOGINS = {"admin": os.environ.get("ADMIN_PASSWORD", ""), "judge": os.environ.get("JUDGE_PASSWORD", "")}
 AGENT_API_KEY = os.environ.get("AGENT_API_KEY", "")
 EVALS_API_KEY = os.environ.get("EVALS_API_KEY", "")
