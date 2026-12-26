@@ -2,6 +2,7 @@
 {% block main %}
 <div class="head"><h1>Experiments</h1>{{ m.windows("/shadow", hours) }}</div>
 <p>Two ways to try a new model on real traffic. A shadow test copies requests and never shows the answer to anyone. An A/B test lets the new model answer a share of them. Start either in <a href="/teams">Teams</a>.</p>
+<p class="soft">Live numbers cover the whole request, with retries, topic check and repair. The candidate is one plain call, so it looks a little faster and cheaper than it would be.</p>
 <section><h2>Shadow tests</h2>
 {% for r in report %}<div class="compare"><p class="verdict">{% if r.answered < enough %}Too few copies to judge {{ r.shadow_model | short }}.{% else %}{{ r.shadow_model | short }} is {{ compared(r.shadow_avg_ms, r.live_avg_ms, "faster", "slower") }} and {{ compared(r.shadow_avg_cost_inr, r.live_avg_cost_inr, "cheaper", "dearer") }}{{ " in price" if compared(r.shadow_avg_cost_inr, r.live_avg_cost_inr, "cheaper", "dearer") == "same" }}. {{ "Its answers mostly agree." if (r.avg_similarity or 0) >= 0.8 else "Its answers often differ." }}{% endif %}</p>
 <p class="soft">Team <a href="/shadow?team={{ r.team | urlencode }}&hours={{ hours }}">{{ r.team }}</a>, {{ r.answered }} of {{ r.requests }} {{ "copy" if r.requests == 1 else "copies" }} answered{% if r.avg_similarity is not none %}, similarity {{ "%.2f" | format(r.avg_similarity) }}{% endif %}</p>

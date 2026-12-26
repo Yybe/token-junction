@@ -120,7 +120,7 @@ class Call:
             await limits.settle(self.team["id"], *self.reserved, self.cost, self.usage["total_tokens"])
         trace = {
             "id": self.id, "ts": datetime.now(timezone.utc).isoformat(), "team_id": self.team["id"],
-            "trace_group": self.group, "route": self.route, "policy": self.policy,
+            "trace_group": self.group, "route": guardrails.redact(self.route), "policy": self.policy,
             "provider": self.model and self.model.provider, "model": self.model and self.model.name,
             "prompt_ref": self.prompt_ref, "status": status, "error": error,
             "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens, "cost_inr": self.cost,
@@ -141,6 +141,7 @@ def sse(event):
 
 # --- The request ------------------------------------------------------------------------------------
 
+@app.head("/healthz")
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}
@@ -166,10 +167,12 @@ async def chat_completions(request: Request):
         response = await handle(call, body)
         response.headers.update(call.headers())
         return response
-    except ApiError as error:
+    except (ApiError, jsonschema.SchemaError) as error:
+        if isinstance(error, jsonschema.SchemaError):
+            error = ApiError(400, "invalid_json_schema", error.message)
         await call.finish(error.status, error.code)
         error.headers["x-tomato-request-id"] = call.id
-        raise
+        raise error
     except ProviderError as error:
         await call.finish(error.status, str(error)[:300])
         if error.our_request_is_bad:  # every provider rejected it, so pass the reason on
@@ -185,6 +188,7 @@ async def read_body(request):
     try:
         body = await request.json()
         ChatRequest.model_validate(body)  # only a check; we keep working with the plain dict
+        json.dumps(body, ensure_ascii=False).encode()  # half an emoji cannot be sent on, and fails here
     except ValidationError as error:
         problem = error.errors()[0]
         raise ApiError(400, "invalid_request", f"{'.'.join(map(str, problem['loc'])) or 'body'}: {problem['msg']}")
@@ -222,26 +226,25 @@ async def handle(call, body):
     call.reserved = reserved
 
     # 3. Prompt registry, then redaction, so personal data inside prompt variables is caught as well
+    topics = team["blocked_topics"]
+    user_text = guardrails.text_to_check(body) if topics else ""  # before the prompt's variables become part of it
     try:
         body, call.prompt_ref = await prompts.apply(call.db, body)
-        schema = guardrails.wanted_schema(body)
     except prompts.PromptError as error:
         raise ApiError(400, "invalid_prompt", str(error))
-    except jsonschema.SchemaError as error:
-        raise ApiError(400, "invalid_json_schema", error.message)
+    schema = guardrails.wanted_schema(body)
     messages, had_pii = guardrails.redact_messages(body["messages"])
     body = {**body, "messages": messages}
     question = call.request_text = guardrails.last_user_text(messages)
 
-    # 4. Blocked topics, the cheap half: is a topic named in the message?
-    topics = team["blocked_topics"]
-    if topic := guardrails.mentions_topic(question, topics):
+    # 4. Blocked topics, the cheap half: does the user name a topic?
+    if topic := guardrails.mentions_topic(user_text, topics):
         raise blocked(topic)
 
     # 5. Semantic cache. The topics are part of the scope, so a cached question already passed today's topic check.
     remember = None
     if call.use_cache and cache.can_cache(body, had_pii):
-        scope = cache.scope_of(body, call.prompt_ref, topics)
+        scope = cache.scope_of(body, call.prompt_ref, topics, call.variant)
         if cached := await cache.lookup(call.db, team, scope, question):
             call.cache_hit = True
             return await answer(call, cached)
@@ -250,8 +253,8 @@ async def handle(call, body):
             in_background(cache.store(call.db, team, scope, question, response))
 
     # 6. Blocked topics, the expensive half: "who should I vote for" is politics without saying so.
-    if topics and question:
-        verdict = await complete(call, models, guardrails.topic_check_request(question, topics))
+    if user_text:
+        verdict = await complete(call, models, guardrails.topic_check_request(user_text, topics))
         for attempt in call.attempts:
             attempt["purpose"] = "topic check"
         if "yes" in (verdict["choices"][0]["message"]["content"] or "").lower():

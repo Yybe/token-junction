@@ -23,7 +23,8 @@ How it works inside, with diagram, data model and trade-offs: [ARCHITECTURE.md](
 | `/teams`, and every change (save, promote, start a run) | user `judge`, password `all-aboard-2026` |
 | API | make a team and key with `POST /api/eval/team`, as above |
 
-The judge login is public on purpose. It can do everything except change the two teams that the demo itself runs on.
+The judge login is public on purpose. It can do everything except break the demo itself: it cannot change the teams
+`refund-agent` and `evals`, add a version to the agent's prompt, or overwrite the dataset `refund-decisions`.
 
 ## Feature status
 
@@ -87,14 +88,15 @@ MCP: `claude mcp add --transport http tomato $URL/mcp`, then ask "which team spe
 
 ## Results
 
-Measured on 26 Dec 2026 on a laptop (i9-11900H, Docker Desktop). Overhead is the time the gateway adds to the first token.
+Measured on 26 Dec 2026 on a laptop (i9-11900H, Docker Desktop). In the load test, overhead is the time the gateway adds to the first token.
+On the dashboard it is the total time minus the time spent on providers.
 
 | Check | Result |
 |---|---|
-| Load test, 50 streams at once, fake providers, two runs | 947 requests, 0 errors, overhead p50 5 ms, p95 10 to 13 ms |
+| Load test, 50 streams at once, fake providers, two runs | 947 requests, 0 errors, overhead p50 5 ms, p95 10 to 13 ms (31 ms in a third run on a busier machine) |
 | Limited to 0.1 CPU and 512 MB like the free host, fake providers | one at a time p95 3 ms; five at once p95 456 ms |
 | Real Groq and Gemini, one container | 34 of 34 contract tests, 10 of 10 real-provider tests, overhead p95 7 ms |
-| Live link, 26 Dec, real Groq and Gemini | 34 of 34 contract tests; overhead p95 26 ms over 30 requests |
+| Live link, 26 Dec, real Groq and Gemini | 34 of 34 contract tests; overhead p95 26 ms over 30 requests, 62 ms over a whole day on the dashboard |
 
 Evals on real models (24 Dec, 10 cases per cell, so a direction and not a proof). Version 2 writes the refund rules into
 the prompt, which makes it longer and about twice as expensive.
@@ -107,10 +109,17 @@ the prompt, which makes it longer and about twice as expensive.
 ## Known limits
 
 - A stream cannot switch provider after its first bytes. It ends with a `stream_interrupted` event.
-- The cache prefers a miss to a wrong answer, so "money back" does not find "refund".
-- Gemini sometimes stalls. We give up after 8 s and try again, so a few answers take about 10 s.
+- The cache prefers a miss to a wrong answer, so "money back" does not find "refund". It still treats "for me" and "for you"
+  as the same.
+- Gemini sometimes stalls. We give up after 8 s and try again, so a few answers take about 10 s. If a provider hangs
+  completely, the first request waits up to 28 s before the other provider gets it.
 - The free host has a tenth of a CPU: bursts wait in line, as the table shows.
-- Render sleeps after 15 idle minutes. A GitHub Action pings it every 10 minutes to prevent that.
+- Render sleeps after 15 idle minutes, and waking takes about a minute. UptimeRobot asks `/healthz` every 5 minutes to
+  prevent that. A GitHub Action is only the spare, because GitHub runs its schedule every few hours, not every 10 minutes.
+- The free quotas add up to about 66 provider calls a minute. Above that, callers get a clear 503. A team with blocked
+  topics uses two calls per request.
+- The topic check reads every user message in the chat, so a chat that once asked about a blocked topic stays blocked.
+- A caller's JSON schema may hold a slow regular expression (`^(a+)+$`), and Python cannot stop one. It can block a process.
 - Shadow traffic doubles the provider calls of the share it copies.
 
 ## AI usage log
@@ -124,5 +133,6 @@ The code, tests and docs were written with Claude Code (Anthropic), directed by 
 | 26 Dec | Claude Code (Opus 5.6) | rewrite for speed and size, new website design, browser tests, docs |
 | 26 Dec | CodeRabbit | review of that rewrite: 9 findings, all fixed |
 | 26 Dec | Claude Code (Opus 5.6), two agents | critique of every page and a style study, then the current minimal design |
+| 26 Dec | Claude Code (Opus 5.6), one agent | audit of the whole project against the brief, then fixes for its main findings |
 
 At runtime the platform itself calls Groq and Gemini, and runs the MiniLM embedding model locally.

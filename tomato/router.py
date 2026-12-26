@@ -40,6 +40,7 @@ async def call(models, send, team_id, chaos_provider, attempts):
     attempts is a list we append to, so the trace shows everything that was tried.
     """
     down = set()  # providers that already failed hard during this request
+    stalled = set()  # providers that did not answer in time: their other models wait for the second round
     skipped = []
     last_error = ProviderError(503, "no provider available")
 
@@ -56,9 +57,11 @@ async def call(models, send, team_id, chaos_provider, attempts):
             chaos = model.provider == chaos_provider
             scope = f"chaos-{team_id}:{model.provider}" if chaos else model.provider
             if not last_resort:
-                resting = await redis.exists(f"cooldown:{model.name}")
-                if resting or not await breaker.allow(scope):
-                    note(model, skipped="cooldown" if resting else "breaker open")
+                why = ("provider stalled" if model.provider in stalled
+                       else "cooldown" if await redis.exists(f"cooldown:{model.name}")
+                       else None if await breaker.allow(scope) else "breaker open")
+                if why:
+                    note(model, skipped=why)
                     skipped.append(model)
                     continue
 
@@ -87,8 +90,8 @@ async def call(models, send, team_id, chaos_provider, attempts):
                     if patience != PATIENCE_S[-1]:
                         # Random jitter so that many clients do not retry at the same instant.
                         await asyncio.sleep(BACKOFF_S * random.uniform(0.5, 1.5))
-                    elif error.status != 504:
-                        down.add(model.provider)  # after stalls only, another model of this provider may still work
+                    else:
+                        (stalled if error.status == 504 else down).add(model.provider)
                 else:
                     ms = (time.perf_counter() - started) * 1000
                     note(model, status=200, ms=round(ms))

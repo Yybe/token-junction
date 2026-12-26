@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.exceptions import HTTPException as AnyHTTPException
 
 from . import breaker, config, db, mcp_server, prompts, reports, seed, teams
@@ -87,6 +87,7 @@ def page(request, name, **data):
     return templates.TemplateResponse(request, name, data)
 
 
+@app.head("/healthz")  # uptime monitors ask with HEAD
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}
@@ -117,6 +118,11 @@ class EvalTeam(Experiments):
     blocked_topics: list[str] = []
     label: Literal["eval", "visitor"] = "eval"  # "visitor" marks people trying the home page, not automated tests
 
+    @model_validator(mode="before")
+    @classmethod
+    def null_means_default(cls, data):
+        return {k: v for k, v in data.items() if v is not None} if isinstance(data, dict) else data
+
 
 def hooks_enabled():
     if not config.EVAL_HOOKS:
@@ -138,6 +144,7 @@ async def eval_providers():
 
 # --- Dashboard and traces ------------------------------------------------------------------------
 
+@app.head("/")
 @app.get("/")
 async def home(request: Request, db=Depends(database)):
     return page(request, "home.html", hooks=config.EVAL_HOOKS, providers=list(config.PROVIDERS),
@@ -317,8 +324,11 @@ async def prompts_page(request: Request, db=Depends(database)):
     return page(request, "prompts.html", prompts=await api_prompts(db), scores=await reports.prompt_scores(db))
 
 
-@app.post("/api/prompts", dependencies=ADMIN)
-async def add_prompt(prompt: NewPrompt, db=Depends(database)):
+@app.post("/api/prompts")
+async def add_prompt(prompt: NewPrompt, user=Depends(login), db=Depends(database)):
+    # Promoting the versions that exist is fine. A new text could break the agent for everyone.
+    if user == "judge" and prompt.name == "refund-agent":
+        raise HTTPException(403, "the judge login cannot change the agent's prompt, please use another name")
     return {"name": prompt.name, "version": await prompts.add_version(db, prompt.name, prompt.template)}
 
 
@@ -370,8 +380,10 @@ async def api_eval(id: int, db=Depends(database)):
     raise HTTPException(404)
 
 
-@app.post("/api/datasets", dependencies=ADMIN)
-async def save_dataset(dataset: Dataset, db=Depends(database)):
+@app.post("/api/datasets")
+async def save_dataset(dataset: Dataset, user=Depends(login), db=Depends(database)):
+    if user == "judge" and dataset.name == "refund-decisions":
+        raise HTTPException(403, "the judge login cannot change this dataset, please use another name")
     await db.execute("INSERT INTO datasets VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET items = excluded.items",
                      dataset.name, [item.model_dump() for item in dataset.items])
     return {"name": dataset.name, "items": len(dataset.items)}

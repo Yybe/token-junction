@@ -137,6 +137,11 @@ def test_blocked_topic_is_refused_even_without_the_keyword(new_team, chat):
     assert chat(team, unique("How do I cook tomato soup?")).status_code == 200
 
 
+@pytest.mark.parametrize("limits", [{"rpm": None}, {"budget_inr": None}, {"blocked_topics": None}, {}])
+def test_optional_team_limits_may_be_null(new_team, limits):
+    assert new_team(**limits)
+
+
 def test_cache_hits_paraphrase_but_not_other_teams(new_team, chat):
     team, other = new_team(), new_team()
     question = "What is the capital of France?"
@@ -169,10 +174,11 @@ HI = [{"role": "user", "content": "hi"}]
     {"messages": HI, "response_format": "json"},
     {"messages": HI, "response_format": {"type": "json_schema", "json_schema": {"schema": {"type": "banana"}}}},
     {"messages": HI, "response_format": {"type": "json_schema"}},
+    {"messages": [{"role": "user", "content": "half an emoji \ud83d"}]},
     {"messages": HI, "prompt": "greeter"}, {"messages": HI, "prompt": {"name": "x", "version": "two"}},
     {"messages": HI, "prompt": {"name": "refund-agent", "variables": ["a"]}},
 ])
 def test_malformed_bodies_are_400_in_openai_format(http, new_team, body):
-    response = http.post("/v1/chat/completions", headers=new_team(), json=body)
+    response = http.post("/v1/chat/completions", headers=new_team(), content=json.dumps(body))
     assert response.status_code == 400, response.text
     assert response.json()["error"]["message"]

@@ -22,7 +22,8 @@ REFUSED = {  # error code -> (which stop, label, sentence)
     "blocked_topic": (4, "Blocked topic", "Blocked: this team may not ask about that topic. No answer was generated."),
 }
 WHY = {"free quota used": "had no free quota left", "cooldown": "was resting after a rate limit",
-       "breaker open": "was switched off by its circuit breaker", 429: "was at its rate limit", 504: "did not answer in time"}
+       "breaker open": "was switched off by its circuit breaker",
+       "provider stalled": "did not answer in time", 429: "was at its rate limit", 504: "did not answer in time"}
 
 
 def short(model):

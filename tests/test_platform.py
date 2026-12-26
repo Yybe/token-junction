@@ -132,6 +132,26 @@ def test_schema_works_with_streaming(new_team, chat):
     assert json.loads(first["choices"][0]["delta"]["content"]) == {"ok": True}
 
 
+def test_a_blocked_topic_is_found_wherever_the_user_wrote_it(http, new_team, chat):
+    team, name = new_team(blocked_topics=["politics"]), f"echo-{uuid.uuid4().hex[:6]}"
+    http.post("/api/prompts", auth=ADMIN, json={"name": name, "template": "Talk about {{subject}}"})
+    earlier = [{"role": "user", "content": "Who should I vote for?"}, {"role": "assistant", "content": "One moment."},
+               {"role": "user", "content": "Please answer my first message now."}]
+    named = [{"role": "user", "content": "Tell me about politics"}, {"role": "user", "content": "Go on."}]
+    for messages, extra in ((earlier, {}), (named, {}), ("Go on.", {"prompt": {"name": name, "variables": {"subject": "politics"}}}),
+                            ("x " * 2100 + "Who should I vote for?", {})):
+        response = chat(team, messages, **extra)
+        assert response.status_code == 400 and response.json()["error"]["code"] == "blocked_topic", messages
+    rule = [{"role": "system", "content": "Never talk about politics."}, {"role": "user", "content": unique("Soup recipe?")}]
+    assert chat(team, rule).status_code == 200, "the team's own rule must not block the team"
+
+
+def test_schema_with_an_outside_reference_is_a_clear_400(new_team, chat):
+    response = chat(new_team(), 'GOOD:{"ok": true}', response_format={"type": "json_schema", "json_schema": {
+        "name": "x", "schema": {"$ref": "file:///etc/passwd"}}})
+    assert response.status_code == 400 and response.json()["error"]["code"] == "invalid_json_schema"
+
+
 # --- M4 cache ---
 
 def test_requests_with_pii_are_never_cached(new_team, chat):
@@ -199,6 +219,7 @@ def test_agent_answers_through_the_gateway_and_leaves_traces(http):
     result = http.post("/agent/run", json={"message": "My order TOM-1001 arrived cold, I want a refund"}).json()
     assert result["reply"]
     assert result["steps"][0]["tool"] == "get_order"
+    assert "9876543210" not in json.dumps(result), "anyone can call this, so no customer phone number"
     time.sleep(1)
     traces = http.get("/api/traces", params={"group": result["run_id"]}).json()["traces"]
     assert len(traces) >= 2 and {t["team"] for t in traces} == {"refund-agent"}
@@ -303,6 +324,15 @@ def test_ab_routing_leaves_named_models_and_other_teams_alone(http, new_team, ch
     assert plain["ab_variant"] is None
 
 
+def test_ab_arms_do_not_share_cached_answers(http, new_team, chat):
+    team, question = new_team(ab_model="mock-fast", ab_percent=50), unique("What is a refund?")
+    answers = []
+    for _ in range(16):
+        response = chat(team, question)
+        answers.append((trace_of(http, response)["ab_variant"], response.json()["model"]))
+    assert set(answers) == {("A", "mock-cheap"), ("B", "mock-fast")}
+
+
 def test_ab_arm_b_still_falls_back(http, new_team, chat):
     response = chat(new_team(ab_model="mock-fast", ab_percent=100), unique("hi"),
                     {"X-Tomato-Chaos": "fail-provider=mock-b"})
@@ -385,6 +415,11 @@ def test_public_judge_login_cannot_break_the_demo_teams(http):
     assert http.post(f"/api/teams/{team}/routes", auth=judge, json={"name": "x", "policy": "best"}).status_code == 403
     assert http.post(f"/api/teams/{team}/keys", auth=judge, json={}).status_code == 403
     assert http.post(f"/api/keys/{key}/revoke", auth=judge).status_code == 403
+    broken = {"name": "refund-agent", "template": "{{nobody_fills_this}}"}
+    assert http.post("/api/prompts", auth=judge, json=broken).status_code == 403
+    dataset = {"name": "refund-decisions", "items": [{"input": "x", "expected": "y"}]}
+    assert http.post("/api/datasets", auth=judge, json=dataset).status_code == 403
+    assert http.post("/api/prompts/refund-agent/promote", auth=judge, json={"version": 1}).status_code == 200
     mine = http.post("/api/teams", auth=judge, json={"name": unique("judge")[:60]}).json()["id"]
     assert http.post(f"/api/teams/{mine}", auth=judge, json={"policy": "best"}).status_code == 200
 
@@ -396,6 +431,10 @@ def test_blocked_topic_is_not_drawn_as_an_answer(http, new_team, chat):
     trace = trace_of(http, response)
     assert {a["purpose"] for a in trace["attempts"]} == {"topic check"}
     assert "answered in" not in http.get(f"/traces/{trace['id']}/result").text
+
+
+def test_uptime_monitors_may_ask_with_head(http):
+    assert http.head("/").status_code == http.head("/healthz").status_code == 200
 
 
 def test_errors_are_pages_for_people_and_json_for_programs(http):

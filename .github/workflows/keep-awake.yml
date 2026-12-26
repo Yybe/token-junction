@@ -1,5 +1,5 @@
 # Render's free plan puts the service to sleep after 15 idle minutes, and waking it takes about a minute.
-# Pinging the health check every 10 minutes keeps the live link awake for graders. Free for public repos.
+# UptimeRobot pings the health check every 5 minutes. This job is only the spare: GitHub starts it every few hours.
 name: keep-awake
 on:
   schedule:

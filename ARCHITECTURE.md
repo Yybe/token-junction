@@ -50,6 +50,7 @@ The rest is small: `providers.py` (HTTP to Groq and Gemini), `prompts.py`, `team
 4. **Prompt and redaction.** The prompt registry fills in the live version. Then phone, email, Aadhaar and PAN are
    removed, so the provider, the cache and the traces only ever see the clean text.
 5. **Blocked topics.** First the word itself, later a small LLM call, because "who should I vote for" never says "politics".
+   Both read all user messages and the prompt variables, so the question cannot hide in an earlier message.
 6. **Cache**, then **provider** with retry and fallback.
 
 ### Where does the hot path end?
@@ -67,16 +68,19 @@ One breaker per provider, stored in Redis so all gateway processes agree.
 - **Half-open:** then exactly one request goes through as a probe. It works: closed. It fails: open for 30 s more.
 - **A 429 does not count.** The provider is healthy, only full. That one model rests for `Retry-After`.
 - **Chaos tests** use the same code but a separate breaker per team, so a test header cannot hurt real traffic.
-- If every model is skipped, the skipped ones are tried anyway. A doubtful provider beats a certain error.
+- If every model is skipped, the skipped ones are tried anyway, without asking the breaker. A doubtful provider beats a
+  certain error.
+- **A provider that hangs** gets 8 s, then 20 s on a second try. After that the other provider is next, and the hanging
+  one's other models are only the last resort.
 
 ### How does the cache avoid wrong answers?
 
 Similarity alone is not safe: "capital of Korea" and "capital of South Korea" score 0.94, as high as an honest rewording.
 
 1. **Same team and same scope.** The scope is a hash of everything except the last question: system prompt, history,
-   model, temperature, format, prompt version, blocked topics.
-2. **Same important words.** Filler and word endings are ignored, everything else must match. One extra or swapped word
-   is a miss. The order must match too, except when only two words are left ("reset my password").
+   model, temperature, format, prompt version, blocked topics, A/B arm.
+2. **Same important words.** Filler and word endings are ignored, everything else must match: "who was" is not
+   "who is". One extra or swapped word is a miss. The order must match too, except when only two words are left ("reset my password").
 3. **Similar meaning.** The embeddings must reach the team's threshold (0.85 by default).
 4. **Never cached:** tools, images, personal data, and answers that were cut off. After redaction, "status for 98765…"
    and "status for 91234…" are the same text, so those must never share an answer.
@@ -106,7 +110,7 @@ If Redis loses its data, the spend is rebuilt from `traces`.
 | word match plus embeddings in process | a vector database | the words leave a handful of rows, so there is nothing to search |
 | Postgres table and Redis Stream as queues | Kafka or Celery | both databases are there already |
 | validating JSON ourselves, one repair call | each provider's schema mode | it behaves the same on every provider |
-| refusing requests when Redis is down | answering without limits | unlimited spend is worse than an outage |
+| failing requests when Redis is down | answering without limits | unlimited spend is worse than an outage |
 | no provider switch after the first streamed byte | restarting the answer | a second answer glued to half of the first is garbage |
 | server-rendered pages, one small script | a JavaScript framework | no build step, and less to read |
 | refund rules in Python | refund rules in the prompt | nobody can talk code into a refund |
@@ -119,5 +123,7 @@ of requests. A shadow test only watches: the candidate gets a copy after the ans
 1. **Provider quotas.** Groq's free tier allows 100 requests per day per model. Fix: paid tiers.
 2. **Gateway CPU.** Python uses one core per process, and every streamed chunk passes through it. More processes or
    machines work at once, because all shared state is in Redis.
-3. **The single trace worker.** Traces queue in Redis, capped at about 100,000. Fix: more workers in the same group.
-4. **Redis is a single point of failure.** Fix: a replica with failover.
+3. **The single trace worker.** Traces queue in Redis, capped at about 100,000 (less on the free host, where Redis has
+   40 MB). Fix: more workers in the same group, each with its own name instead of the fixed `worker-1`.
+4. **Redis and Postgres are single points of failure.** Every request needs Redis for its limits, and Postgres for the key
+   and the cache. If one is down, callers get a 500. Fix: replicas with failover, and treating a failed cache lookup as a miss.

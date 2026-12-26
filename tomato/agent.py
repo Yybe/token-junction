@@ -34,7 +34,9 @@ app = FastAPI(title="Tomato refund agent", lifespan=lifespan)
 
 async def get_order(db, order_id):
     """Look up an order: item, amount, status, days since delivery, whether it was refunded."""
-    row = await db.fetchrow("SELECT o.*, r.order_id IS NOT NULL AS already_refunded FROM orders o "
+    # Not the customer's phone number: a refund does not need it, and /agent/run shows this result to anyone.
+    row = await db.fetchrow("SELECT o.id, o.item, o.amount_inr, o.status, o.delivered_days_ago, "
+                            "r.order_id IS NOT NULL AS already_refunded FROM orders o "
                             "LEFT JOIN refunds r ON r.order_id = o.id WHERE o.id = $1", order_id.strip().upper())
     return dict(row) if row else {"error": "order not found"}
 
