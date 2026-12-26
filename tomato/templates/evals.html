@@ -1,24 +1,23 @@
 {% extends "base.html" %}{% block title %}Evals{% endblock %}
+{% block head %}{% if runs | selectattr("status", "in", ["queued", "running"]) | list %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
 {% block main %}
 <h1>Evals</h1>
-<p class="lead">An eval run sends every case of a dataset through two prompt versions on each chosen model, in the background, and compares accuracy, latency and cost.</p>
-<section class="block"><h2>Start a run <span class="lock" style="color:var(--muted)">admin</span></h2>
-<form method="post" action="/evals">
-<div class="row">
+<p>A run sends every case of a dataset through two prompt versions on each chosen model, in the background, and compares accuracy, latency and cost.</p>
+<section><h2>Start a run</h2>
+<form data-post="/api/evals"><div class="row">
 <label>Prompt <select name="prompt_name">{% for name in prompts %}<option{% if name == "refund-decision" %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
-<label>Version A <input name="version_a" type="number" min="1" value="1" style="width:80px"></label><label>Version B <input name="version_b" type="number" min="1" value="2" style="width:80px"></label>
-<label>Dataset <select name="dataset">{% for d in datasets %}<option>{{ d }}</option>{% endfor %}</select></label>
-</div>
-<fieldset style="margin:14px 0"><legend>Models</legend><div class="checks">{% for m in models %}<label><input type="checkbox" name="models" value="{{ m }}"{% if m in default_models %} checked{% endif %}>{{ m }}</label>{% endfor %}</div></fieldset>
+<label>Version A <input name="versions[]" type="number" min="1" value="1" required></label><label>Version B <input name="versions[]" type="number" min="1" value="2" required></label>
+<label>Dataset <select name="dataset">{% for d in datasets %}<option>{{ d }}</option>{% endfor %}</select></label></div>
+<fieldset><legend>Models</legend><div class="checks">{% for x in models %}<label class="check"><input type="checkbox" name="models[]" value="{{ x }}"{% if x in default_models %} checked{% endif %}>{{ x }}</label>{% endfor %}</div></fieldset>
 <button>Start run</button></form>
 </section>
 {% for r in runs %}
-<section class="block"><h2>Run {{ r.id }}: <code>{{ r.prompt_name }}</code> on <code>{{ r.dataset }}</code> <span class="tag {{ 'bad' if r.status == 'failed' else 'warn' if r.status != 'done' }}">{{ r.status }}</span></h2>
+<section><h2>Run {{ r.id }}: {{ r.prompt_name }} on {{ r.dataset }} <span class="tag {{ 'bad' if r.status == 'failed' else 'warn' if r.status != 'done' }}">{{ r.status }}</span></h2>
 {% if r.error %}<p>{{ r.error }}</p>{% endif %}
-{% if r.status in ("queued", "running") %}<p>{{ r.results | length }} answers so far. Reload to update.</p>{% endif %}
-{% if r.summary | selectattr("accuracy", "none") | list %}<p class="note">Some models answered no case at all, usually because the provider's free quota ran out during the run. Those rows have no accuracy; failed calls are not counted as wrong answers.</p>{% endif %}
-<div class="scroll"><table><tr><th>Model</th><th>Version</th><th class="num">Accuracy</th><th class="barcell"></th><th class="num">Avg latency</th><th class="num">Cost</th><th class="num">Failed calls</th></tr>
-{% for s in r.summary %}<tr><td class="mono">{{ s.model }}</td><td>v{{ s.version }}</td>{% if s.accuracy is none %}<td class="num"><span class="tag warn">no answers</span></td><td class="barcell"></td><td class="num">–</td>{% else %}<td class="num"><strong>{{ (s.accuracy * 100) | round | int }}%</strong></td><td class="barcell"><div class="bar" style="width:{{ s.accuracy * 100 }}%"></div></td><td class="num">{{ s.avg_latency_ms | round | int }} ms</td>{% endif %}<td class="num">₹{{ "%.4f" | format(s.cost_inr) }}</td><td class="num">{{ s.errors }}</td></tr>{% endfor %}</table></div>
-<details><summary>Every answer</summary><div class="scroll"><table><tr><th>Case</th><th>Model</th><th>Version</th><th>Answer</th><th></th></tr>{% for x in r.results %}<tr><td>{{ x.item + 1 }}</td><td class="mono">{{ x.model }}</td><td>v{{ x.version }}</td><td>{{ x.error or x.output[:200] }}</td><td>{% if x.error %}<span class="tag warn">call failed</span>{% else %}<span class="tag {{ '' if x.correct else 'bad' }}">{{ "right" if x.correct else "wrong" }}</span>{% endif %}</td></tr>{% endfor %}</table></div></details>
-</section>{% else %}<p>No runs yet. Start one above.</p>{% endfor %}
+{% if r.status in ("queued", "running") %}<p>{{ r.results | length }} answers so far. This page updates itself.</p>{% endif %}
+<div class="scroll"><table><tr><th>Model</th><th>Version</th><th class="num">Accuracy</th><th class="wide" style="width:26%"></th><th class="num">Average latency</th><th class="num">Cost</th><th class="num">Failed calls</th></tr>
+{% for s in r.summary %}<tr><td>{{ s.model }}</td><td>v{{ s.version }}</td><td class="num">{% if s.accuracy is none %}no answers{% else %}<strong>{{ s.accuracy | pct }}</strong>{% endif %}</td><td class="wide"><div class="meter"><div style="width:{{ (s.accuracy or 0) * 100 }}%"></div></div></td><td class="num">{{ s.avg_latency_ms | ms }}</td><td class="num">{{ s.cost_inr | inr }}</td><td class="num">{{ s.errors }}</td></tr>{% endfor %}</table></div>
+{% if r.summary | selectattr("errors") | list %}<p class="soft">A failed call is not counted as a wrong answer. The usual cause is a used-up free quota.</p>{% endif %}
+<details><summary>Every answer</summary><div class="scroll"><table><tr><th>Case</th><th>Model</th><th>Version</th><th>Answer</th><th></th></tr>{% for x in r.results %}<tr><td>{{ x.item + 1 }}</td><td>{{ x.model }}</td><td>v{{ x.version }}</td><td>{{ (x.error or x.output)[:200] }}</td><td><span class="tag {{ 'warn' if x.error else '' if x.correct else 'bad' }}">{{ "call failed" if x.error else "right" if x.correct else "wrong" }}</span></td></tr>{% endfor %}</table></div></details>
+</section>{% else %}<p style="margin-top:24px">No runs yet. Start one above.</p>{% endfor %}
 {% endblock %}

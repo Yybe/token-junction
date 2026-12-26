@@ -12,6 +12,7 @@ x-app: &app
     GROQ_API_KEY: ${GROQ_API_KEY:-}
     EVAL_HOOKS: ${EVAL_HOOKS:-0}
     ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    JUDGE_PASSWORD: ${JUDGE_PASSWORD:-}
     AGENT_API_KEY: ${AGENT_API_KEY}
     EVALS_API_KEY: ${EVALS_API_KEY}
 
@@ -64,7 +65,7 @@ services:
     depends_on: *needs-schema
 
   postgres:
-    image: pgvector/pgvector:pg16
+    image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: tomato

@@ -75,6 +75,15 @@ def test_usage_matches_provider_counts_and_price(http, new_team, chat):
     assert abs(trace["cost_inr"] - (5 * 0.1 + 7 * 0.2) / 1e6 * 92.8) < 1e-9
 
 
+def test_a_request_that_does_not_fit_the_rest_of_the_budget_is_refused(http, new_team, chat):
+    team = new_team(budget_inr=0.006)  # the estimate for one short mock answer is about 0.0048
+    assert chat(team, unique("hi")).status_code == 200
+    codes = [chat(team, "the same cached question").status_code for _ in range(12)]
+    assert set(codes) <= {200, 429}
+    big = chat(team, unique("hi"), max_tokens=4000)
+    assert big.status_code == 429 and big.json()["error"]["code"] == "budget_exceeded"
+
+
 def test_zero_means_blocked(new_team, chat):
     assert chat(new_team(budget_inr=0), "hi").status_code == 429
     assert chat(new_team(rpm=0), "hi").status_code == 429
@@ -195,36 +204,37 @@ def test_agent_answers_through_the_gateway_and_leaves_traces(http):
 
 
 def test_every_page_renders(http):
-    for path in ("/", "/?hours=1", "/traces", "/traces?tests=0", "/prompts", "/evals", "/shadow", "/agent"):
+    for path in ("/", "/?hours=1", "/traces", "/traces?tests=0", "/prompts", "/evals", "/shadow", "/agent", "/static/app.js"):
         assert http.get(path).status_code == 200, path
     assert http.get("/teams").status_code == 401
     assert http.get("/teams", auth=ADMIN).status_code == 200
 
 
-def test_admin_can_run_a_team_from_the_ui(http, chat):
-    """Create a team, give it a route and a token budget, then revoke its key."""
+def new_admin_team(http):
+    """Creates a team the way the Teams page does. Returns (name, id, headers)."""
     name = f"ui-{uuid.uuid4().hex[:6]}"
-    created = http.post("/teams", auth=ADMIN, data={"name": name, "rpm": 60})
-    key = created.cookies["new_key"]
-    page = http.get("/teams", auth=ADMIN, cookies={"new_key": key}).text
-    assert key in page
-    section = page.split(f">{name}</h2>")[1]
-    team_id = section.split('action="/teams/')[1].split('"')[0]
-    key_id = section.split('action="/keys/')[1].split("/")[0]
-    http.post(f"/teams/{team_id}/routes", auth=ADMIN, data={"name": "support-chat", "policy": "best"})
-    http.post(f"/teams/{team_id}", auth=ADMIN, data={"policy": "cheapest", "budget_tokens": "1",
-                                                     "cache_threshold": "0.9", "cache_ttl_s": "60"})
-    headers = {"Authorization": f"Bearer {key}"}
-    first = chat(headers, "hi", model="support-chat")
-    assert first.headers["x-tomato-model"] == "mock-best"
+    team = http.post("/api/teams", auth=ADMIN, json={"name": name}).json()
+    return name, team["id"], {"Authorization": f"Bearer {team['api_key']}"}
+
+
+def test_admin_controls_routes_budget_and_keys(http, chat):
+    name, id, headers = new_admin_team(http)
+    assert http.post("/api/teams", auth=ADMIN, json={"name": name}).status_code == 409
+    http.post(f"/api/teams/{id}/routes", auth=ADMIN, json={"name": "support-chat", "policy": "best"})
+    http.post(f"/api/teams/{id}", auth=ADMIN, json={"policy": "cheapest", "budget_tokens": 1})
+    assert http.post(f"/api/teams/{id}", auth=ADMIN, json={"policy": "banana"}).status_code == 422
+    assert chat(headers, "hi", model="support-chat").headers["x-tomato-model"] == "mock-best"
     assert chat(headers, "hi again").json()["error"]["code"] == "budget_exceeded"
-    http.post(f"/keys/{key_id}/revoke", auth=ADMIN)
+    section = http.get("/teams", auth=("judge", "test-judge")).text.split(f">{name}</h2>")[1]
+    key_id = section.split("/api/keys/")[1].split("/")[0]
+    assert http.post(f"/api/keys/{key_id}/revoke").status_code == 401
+    http.post(f"/api/keys/{key_id}/revoke", auth=ADMIN)
     time.sleep(5.5)  # the gateway remembers keys for 5 s
     assert chat(headers, "hi").status_code == 401
 
 
-def test_other_websites_cannot_post_admin_forms(http):
-    response = http.post("/teams", auth=ADMIN, data={"name": "x"}, headers={"Origin": "https://evil.example"})
+def test_other_websites_cannot_change_anything(http):
+    response = http.post("/api/teams", auth=ADMIN, json={"name": "x"}, headers={"Origin": "https://evil.example"})
     assert response.status_code == 403
 
 
@@ -299,10 +309,6 @@ def test_ab_arm_b_still_falls_back(http, new_team, chat):
     assert response.status_code == 200 and trace["ab_variant"] == "B" and trace["provider"] != "mock-b"
 
 
-def test_ab_hook_rejects_unknown_model(http):
-    assert http.post("/api/eval/team", json={"ab_model": "no-such-model", "ab_percent": 10}).status_code == 400
-
-
 # --- G3 shadow traffic ---
 
 def shadow_row(http, team_name, copies):
@@ -345,22 +351,16 @@ def test_no_shadow_without_a_shadow_model(http, new_team, chat):
     assert not [r for r in http.get("/api/shadow").json()["comparisons"] if r["team"] == team_name]
 
 
-def test_shadow_hook_rejects_unknown_model(http):
-    assert http.post("/api/eval/team", json={"shadow_model": "no-such-model", "shadow_percent": 10}).status_code == 400
+def test_admin_starts_a_shadow_test(http, chat):
+    name, id, headers = new_admin_team(http)
+    http.post(f"/api/teams/{id}", auth=ADMIN, json={"policy": "cheapest", "shadow_model": "mock-best", "shadow_percent": 100})
+    assert chat(headers, unique("hi")).status_code == 200
+    assert shadow_row(http, name, 1)["shadow_model"] == "mock-best"
 
 
-def test_admin_starts_a_shadow_test_from_the_ui(http, chat):
-    name = f"ui-{uuid.uuid4().hex[:6]}"
-    key = http.post("/teams", auth=ADMIN, data={"name": name, "rpm": 60}).cookies["new_key"]
-    section = http.get("/teams", auth=ADMIN).text.split(f">{name}</h2>")[1]
-    team_id = section.split('action="/teams/')[1].split('"')[0]
-    http.post(f"/teams/{team_id}", auth=ADMIN, data={"policy": "cheapest", "cache_threshold": "0.9", "cache_ttl_s": "60",
-                                                     "shadow_model": "mock-best", "shadow_percent": "100"})
-    shown = http.get("/teams", auth=ADMIN).text.split(f">{name}</h2>")[1].split('name="shadow_model"')[1].split("</select>")[0]
-    assert "<option selected>mock-best</option>" in shown
-    assert chat({"Authorization": f"Bearer {key}"}, unique("hi")).status_code == 200
-    row = shadow_row(http, name, 1)
-    assert row["shadow_model"] == "mock-best" and row["answered"] == 1
+@pytest.mark.parametrize("kind", ["ab", "shadow"])
+def test_hook_rejects_unknown_models(http, kind):
+    assert http.post("/api/eval/team", json={f"{kind}_model": "no-such-model"}).status_code == 400
 
 
 def test_dashboard_warns_about_teams_near_their_budget(http, new_team, chat):

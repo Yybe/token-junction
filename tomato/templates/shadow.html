@@ -1,45 +1,19 @@
-{% extends "base.html" %}{% block title %}Shadow tests{% endblock %}
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Shadow tests{% endblock %}
 {% block main %}
-{% set window = "hour" if hours == 1 else ("7 days" if hours == 168 else hours ~ " hours") %}
-<div class="head">
-<div><h1>Shadow tests</h1>
-<p class="lead">Before a team switches models, the gateway can copy a share of its live requests to the candidate model. The copy runs after the caller has its answer, so it adds no delay, and its answer is never returned. Here the two models are compared on the same real questions.</p></div>
-<nav class="seg" aria-label="Time window">{% for h, label in [(1, "1 hour"), (24, "24 hours"), (168, "7 days")] %}<a href="/shadow?hours={{ h }}"{% if h == hours %} class="on" aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
-</div>
-<p>Shadow calls respect the free-quota caps, run at most two at a time, and are not charged to the team's budget. Start one in <a href="/teams">Teams and keys</a> with a shadow model and a share of traffic.</p>
-
-<section class="block">
-<h2>Live model against candidate <small>last {{ window }}</small></h2>
-{% if report %}
-<div class="scroll"><table><tr><th>Team</th><th>Live → candidate</th><th class="num">Copies answered</th><th>Verdict</th><th class="num">Avg latency <small>(p95)</small></th><th class="num">Cost per request</th><th class="num">Same answer</th><th class="num">Similarity</th></tr>
-{% for r in report %}
-{% set faster = r.shadow_avg_ms is not none and r.shadow_avg_ms < r.live_avg_ms %}
-{% set cheaper = r.shadow_avg_cost_inr < r.live_avg_cost_inr %}
-<tr><td><a href="/shadow?team={{ r.team | urlencode }}&hours={{ hours }}">{{ r.team }}</a></td>
-<td class="mono">{{ r.live_model }} → {{ r.shadow_model }}</td>
-<td class="num">{{ r.answered }} of {{ r.requests }}</td>
-<td style="white-space:normal;min-width:150px">{% if r.answered %}{% if r.answered < 5 %}<span class="tag plain">too few to judge</span>{% else %}<span class="tag {{ '' if faster else 'warn' }}">{{ "faster" if faster else "slower" }}</span> <span class="tag {{ '' if cheaper else 'warn' }}">{{ "cheaper" if cheaper else "dearer" }}</span> <span class="tag {{ '' if (r.avg_similarity or 0) >= 0.8 else 'bad' }}">{{ "answers agree" if (r.avg_similarity or 0) >= 0.8 else "answers differ" }}</span>{% endif %}{% endif %}</td>
-{% if r.answered %}
-<td class="num">{{ r.live_avg_ms | round | int }} → <strong>{{ r.shadow_avg_ms | round | int }}</strong> ms<br><small style="color:var(--muted)">p95 {{ r.live_p95_ms | round | int }} → {{ r.shadow_p95_ms | round | int }} ms</small></td>
-<td class="num">₹{{ "%.5f" | format(r.live_avg_cost_inr) }} → <strong>₹{{ "%.5f" | format(r.shadow_avg_cost_inr) }}</strong></td>
-<td class="num">{{ (r.same_answer_rate * 100) | round | int }}%</td>
-<td class="num">{{ "%.2f" | format(r.avg_similarity) if r.avg_similarity is not none else "–" }}</td>
-{% else %}<td colspan="4"><span class="tag warn">no shadow answers</span> every copy failed or hit the free quota</td>{% endif %}
-</tr>{% endfor %}
-</table></div>
-<p>"Same answer" counts identical wording, ignoring case and punctuation; useful for one-word answers like approve or deny. Similarity compares meaning, from 0 to 1, using the same embeddings as the semantic cache.</p>
-{% else %}<p>No shadow copies in the last {{ window }}. Set a shadow model on a team, then send it a few requests.</p>{% endif %}
+<h1>Shadow tests</h1>
+<p>Before a team switches models, the gateway can copy a share of its live requests to a candidate. The copy runs after the caller has the answer, so it adds no delay, and it is only compared, never returned. Start one for a team in <a href="/teams">Teams and keys</a>.</p>
+<section>
+<div class="head"><h2>Live model against candidate</h2>{{ m.windows("/shadow", hours) }}</div>
+{% if report %}<div class="scroll"><table><tr><th>Team</th><th>Live, then candidate</th><th class="num">Copies answered</th><th class="num">Average latency</th><th class="num">Cost per request</th><th class="num">Same words</th><th class="num">Similarity</th><th>Verdict</th></tr>
+{% for r in report %}<tr><td><a href="/shadow?team={{ r.team | urlencode }}&hours={{ hours }}">{{ r.team }}</a></td><td>{{ r.live_model }}<br>{{ r.shadow_model }}</td><td class="num">{{ r.answered }} of {{ r.requests }}</td>
+<td class="num">{{ r.live_avg_ms | ms }}<br>{{ r.shadow_avg_ms | ms }}</td><td class="num">{{ r.live_avg_cost_inr | inr }}<br>{{ r.shadow_avg_cost_inr | inr }}</td><td class="num">{{ (r.same_answer_rate or 0) | pct }}</td><td class="num">{{ "%.2f" | format(r.avg_similarity or 0) }}</td>
+<td>{% if r.answered < 5 %}too few to judge{% else %}{{ "faster" if r.shadow_avg_ms < r.live_avg_ms else "slower" }}, {{ "cheaper" if r.shadow_avg_cost_inr < r.live_avg_cost_inr else "dearer" }}, {{ "answers agree" if (r.avg_similarity or 0) >= 0.8 else "answers differ" }}{% endif %}</td></tr>{% endfor %}</table></div>
+{% else %}<p>No copies in the last {{ m.window(hours) }}.</p>{% endif %}
 </section>
-
-<section class="block">
-<h2>Latest pairs{% if team %} <small>team {{ team }}, <a href="/shadow?hours={{ hours }}">show all teams</a></small>{% endif %}</h2>
-{% for s in runs %}
-<div class="pair">
-<p class="pair-head"><a href="/traces/{{ s.trace_id }}">{{ s.ts.strftime("%d %b %H:%M:%S") }}</a>, team {{ s.team }} {% if s.status == 200 %}<span class="tag {{ '' if s.same_answer or (s.similarity or 0) >= 0.8 else 'bad' }}">{{ "same answer" if s.same_answer else "similarity %.2f" | format(s.similarity or 0) }}</span>{% else %}<span class="tag bad">shadow {{ s.status }}</span> {{ s.error }}{% endif %}</p>
-<div class="sides">
-<div><h3>Live: <span class="mono">{{ s.live_model }}</span> <small>{{ s.live_ms | round | int }} ms, ₹{{ "%.5f" | format(s.live_cost_inr) }}</small></h3><pre>{{ s.live_text or "(empty)" }}</pre></div>
-<div><h3>Candidate: <span class="mono">{{ s.shadow_model }}</span> <small>{% if s.shadow_ms is not none %}{{ s.shadow_ms | round | int }} ms, ₹{{ "%.5f" | format(s.shadow_cost_inr) }}{% else %}no answer{% endif %}</small></h3><pre>{{ s.shadow_text or "(none)" }}</pre></div>
-</div></div>
+<section><h2>Latest pairs{% if team %} from {{ team }}{% endif %}</h2>{% if team %}<a href="/shadow?hours={{ hours }}">Show all teams</a>{% endif %}
+{% for s in runs %}<div class="pair"><p><a href="/traces/{{ s.trace_id }}">{{ s.ts.strftime("%d %b %H:%M:%S") }}</a>, team {{ s.team }}, {% if s.status == 200 %}{{ "same words" if s.same_answer else "similarity %.2f" | format(s.similarity or 0) }}{% else %}<span class="tag bad">candidate failed: {{ s.status }}</span> {{ s.error }}{% endif %}</p>
+<div><h3>Live: {{ s.live_model }}</h3><small>{{ s.live_ms | ms }}, {{ s.live_cost_inr | inr }}</small><pre>{{ s.live_text or "(empty)" }}</pre></div>
+<div><h3>Candidate: {{ s.shadow_model }}</h3><small>{{ s.shadow_ms | ms }}, {{ s.shadow_cost_inr | inr }}</small><pre>{{ s.shadow_text or "(no answer)" }}</pre></div></div>
 {% else %}<p>No pairs yet.</p>{% endfor %}
 </section>
 {% endblock %}

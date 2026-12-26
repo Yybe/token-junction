@@ -23,21 +23,23 @@ INSERT = (f"INSERT INTO traces ({', '.join(COLUMNS)}) VALUES ({', '.join(f'${i +
           "ON CONFLICT (id) DO NOTHING")
 
 
-def without_nul(value):
-    """Postgres refuses the NUL character in text and jsonb. A caller may send it, so we drop it."""
-    if isinstance(value, str):
-        return value.replace("\0", "")
-    if isinstance(value, list):
-        return [without_nul(v) for v in value]
-    if isinstance(value, dict):
-        return {k: without_nul(v) for k, v in value.items()}
-    return value
-
-
 def to_row(fields):
-    trace = without_nul(json.loads(fields["trace"]))
+    trace = json.loads(fields["trace"])
     trace["ts"] = datetime.fromisoformat(trace["ts"])
-    return [trace.get(c) for c in COLUMNS]  # get: traces queued by an older version lack new fields
+    # Postgres refuses the NUL character in text. A caller may send it, so we drop it.
+    return [v.replace("\0", "") if isinstance(v := trace.get(c), str) else v for c in COLUMNS]
+
+
+async def save(pool, rows):
+    try:
+        await pool.executemany(INSERT, rows)
+    except asyncpg.DataError:
+        # One trace Postgres refuses must not block all the others: halve the batch until the bad one is alone.
+        if len(rows) == 1:
+            return logging.exception("dropped trace %s, Postgres refused it", rows[0][0])
+        middle = len(rows) // 2
+        await save(pool, rows[:middle])
+        await save(pool, rows[middle:])
 
 
 async def main():
@@ -55,17 +57,7 @@ async def main():
             if not messages:
                 position = ">"
                 continue
-            rows = [to_row(fields) for _, fields in messages]
-            async with pool.acquire() as connection:
-                try:
-                    await connection.executemany(INSERT, rows)
-                except asyncpg.DataError:
-                    # One trace Postgres refuses must not block all the others: store them one by one.
-                    for row in rows:
-                        try:
-                            await connection.execute(INSERT, *row)
-                        except asyncpg.DataError:
-                            logging.exception("dropped trace %s, Postgres refused it", row[0])
+            await save(pool, [to_row(fields) for _, fields in messages])
             ids = [id for id, _ in messages]
             await redis.xack(STREAM, GROUP, *ids)
             await redis.xdel(STREAM, *ids)

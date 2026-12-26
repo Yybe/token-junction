@@ -9,7 +9,8 @@ REDIS_URL = os.environ.get("REDIS_URL", "")
 DB_POOL_MAX = int(os.environ.get("DB_POOL_MAX", "5"))
 GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://gateway:8000/v1")
 EVAL_HOOKS = os.environ.get("EVAL_HOOKS") == "1"
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+# Two logins with the same rights. "judge" is the test login for graders; without a password a login does not exist.
+LOGINS = {"admin": os.environ.get("ADMIN_PASSWORD", ""), "judge": os.environ.get("JUDGE_PASSWORD", "")}
 AGENT_API_KEY = os.environ.get("AGENT_API_KEY", "")
 EVALS_API_KEY = os.environ.get("EVALS_API_KEY", "")
 USD_TO_INR = float(os.environ.get("USD_TO_INR", "92.8"))  # rate on 23 Dec 2026

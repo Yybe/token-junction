@@ -18,14 +18,17 @@ def keys(scope):
     return [f"breaker:{scope}:{name}" for name in ("failures", "open", "tripped", "probe")]
 
 
+async def state(scope):
+    _, is_open, tripped, _ = await redis.mget(keys(scope))
+    return "open" if is_open else "half-open" if tripped else "closed"
+
+
 async def allow(scope):
-    failures, is_open, tripped, _ = await redis.mget(keys(scope))
-    if is_open:
-        return False
-    if tripped:
-        # Half-open. SET NX succeeds for one caller only: that caller is the probe.
+    now = await state(scope)
+    if now == "half-open":
+        # SET NX succeeds for one caller only: that caller is the probe.
         return bool(await redis.set(keys(scope)[3], 1, nx=True, ex=PROBE_S))
-    return True
+    return now == "closed"
 
 
 async def record_success(scope):
@@ -35,18 +38,6 @@ async def record_success(scope):
 async def record_failure(scope):
     failures, open_, tripped, probe = keys(scope)
     async with redis.pipeline() as pipe:
-        pipe.incr(failures)
-        pipe.expire(failures, FAILURE_WINDOW_S)
-        pipe.exists(tripped)
-        count, _, was_tripped = await pipe.execute()
-    if was_tripped or count >= FAILURES_TO_OPEN:
-        async with redis.pipeline() as pipe:
-            pipe.set(open_, 1, ex=OPEN_S)
-            pipe.set(tripped, 1, ex=3600)
-            pipe.delete(failures, probe)
-            await pipe.execute()
-
-
-async def state(scope):
-    _, is_open, tripped, _ = await redis.mget(keys(scope))
-    return "open" if is_open else "half-open" if tripped else "closed"
+        count, _, was_tripped = await pipe.incr(failures).expire(failures, FAILURE_WINDOW_S).exists(tripped).execute()
+        if was_tripped or count >= FAILURES_TO_OPEN:
+            await pipe.set(open_, 1, ex=OPEN_S).set(tripped, 1, ex=3600).delete(failures, probe).execute()

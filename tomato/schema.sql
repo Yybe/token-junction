@@ -1,5 +1,4 @@
 -- Applied by the control plane on every start, so every statement must be safe to repeat.
-CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE IF NOT EXISTS teams (
     id              serial PRIMARY KEY,
@@ -38,13 +37,10 @@ CREATE TABLE IF NOT EXISTS cache_entries (
     team_id    int NOT NULL REFERENCES teams ON DELETE CASCADE,
     scope      text NOT NULL,  -- hash of everything in the request except the last question
     question   text NOT NULL,
-    embedding  vector(384) NOT NULL,
+    words      text[],         -- its important words, for the cheap first comparison
     response   jsonb NOT NULL,
     expires_at timestamptz NOT NULL
 );
--- Team + scope leaves few rows, so we compare them all exactly. No approximate vector index needed.
-CREATE INDEX IF NOT EXISTS cache_lookup ON cache_entries (team_id, scope);
-
 CREATE TABLE IF NOT EXISTS traces (
     id                uuid PRIMARY KEY,
     ts                timestamptz NOT NULL,
@@ -132,6 +128,11 @@ CREATE TABLE IF NOT EXISTS refunds (
     reason     text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE cache_entries ADD COLUMN IF NOT EXISTS words text[];
+CREATE INDEX IF NOT EXISTS cache_words ON cache_entries (team_id, scope, words);
+DROP INDEX IF EXISTS cache_lookup;
+ALTER TABLE cache_entries DROP COLUMN IF EXISTS embedding;  -- older versions stored vectors
 
 -- A/B routing: a share of a team's traffic goes to a second model, and each trace records its arm.
 ALTER TABLE teams ADD COLUMN IF NOT EXISTS ab_model text;  -- NULL = no test running

@@ -16,18 +16,19 @@ if used >= tonumber(ARGV[2]) then
 end
 redis.call('ZADD', KEYS[1], ARGV[1], ARGV[3])
 redis.call('PEXPIRE', KEYS[1], 60000)
-return {1, ARGV[2] - used - 1}
+return {1, 0}
 """)
 
-# spent + reserved is compared with the budget. "reserved" is the estimated cost of requests still
-# running, so 100 parallel requests cannot all slip in under a nearly used-up budget.
+# A request runs if spent + reserved + its own estimated cost fits in the budget. "reserved" is the estimated cost of
+# requests still running, so 100 parallel requests cannot all slip in under a nearly used-up budget.
+# The very first request always runs (unless the budget is 0): its estimate alone must not lock a small team out.
 RESERVE = redis and redis.register_script("""
 if redis.call('EXISTS', KEYS[1]) == 0 then return 'unknown' end
-local limits = {inr = ARGV[1], tokens = ARGV[2]}
-for field, limit in pairs(limits) do
-  if limit ~= '' then
+for i, field in ipairs({'inr', 'tokens'}) do
+  local limit, estimate = tonumber(ARGV[i]), tonumber(ARGV[i + 2])  -- limit is nil when the team has none
+  if limit then
     local used = tonumber(redis.call('HGET', KEYS[1], field) or 0) + tonumber(redis.call('HGET', KEYS[2], field) or 0)
-    if used >= tonumber(limit) then return field end
+    if used >= limit or (used > 0 and used + estimate > limit) then return field end
   end
 end
 redis.call('HINCRBYFLOAT', KEYS[2], 'inr', ARGV[3])
@@ -38,19 +39,18 @@ return 'ok'
 
 
 async def take_request_slot(key_id, rpm, request_id):
-    """Returns (allowed, remaining, retry_after_seconds)."""
+    """Returns (allowed, retry_after_seconds)."""
     now = int(time.time() * 1000)
-    allowed, value = await RPM(keys=[f"rpm:{key_id}"], args=[now, rpm, request_id])
-    if allowed:
-        return True, int(value), 0
-    return False, 0, max(1, -(-(int(float(value)) + 60000 - now) // 1000))  # rounded up
+    allowed, oldest = await RPM(keys=[f"rpm:{key_id}"], args=[now, rpm, request_id])
+    return bool(allowed), max(1, -(-(int(float(oldest)) + 60000 - now) // 1000))  # rounded up
 
 
 async def take_model_quota(model):
     """Counts one real provider call. False if the model used up our cap for this minute or day (UTC)."""
     now = datetime.now(timezone.utc)
     # Minute first: a call refused here must not eat into the day.
-    for cap, period, ttl in ((model.per_minute, f"{now:%Y-%m-%dT%H:%M}", 120), (model.per_day, f"{now:%Y-%m-%d}", 172800)):
+    for cap, period, ttl in ((model.per_minute, f"{now:%Y-%m-%dT%H:%M}", 120),
+                             (model.per_day, f"{now:%Y-%m-%d}", 172800)):
         async with redis.pipeline() as pipe:
             pipe.incr(f"quota:{model.name}:{period}")
             pipe.expire(f"quota:{model.name}:{period}", ttl)
@@ -98,15 +98,10 @@ async def settle(team_id, est_inr, est_tokens, inr, tokens):
         await pipe.execute()
 
 
-async def spent_this_month(team_id):
-    values = await redis.hgetall(budget_keys(team_id)[0])
-    return float(values.get("inr", 0)), int(float(values.get("tokens", 0)))
-
-
-async def spent_this_month_many(team_ids):
-    """spent_this_month for many teams in one round trip, as {team_id: (inr, tokens)}."""
+async def spent_this_month(team_ids):
+    """{team_id: (inr, tokens)} in one round trip."""
     async with redis.pipeline() as pipe:
         for team_id in team_ids:
             pipe.hgetall(budget_keys(team_id)[0])
         rows = await pipe.execute()
-    return {team_id: (float(v.get("inr", 0)), int(float(v.get("tokens", 0)))) for team_id, v in zip(team_ids, rows, strict=True)}
+    return {id: (float(row.get("inr", 0)), int(float(row.get("tokens", 0)))) for id, row in zip(team_ids, rows)}

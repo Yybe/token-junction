@@ -7,6 +7,7 @@ from . import breaker, limits
 from .config import MODELS
 from .db import redis
 from .providers import ProviderError
+from .tracing import in_background
 
 # One retry per model. A stalled call usually works at once when sent again (we see this with Gemini),
 # so the first try gives up early. The second is patient, for answers that really take long.
@@ -18,22 +19,17 @@ SMALL_ANSWER = 200  # below this many tokens, a model that thinks first may have
 
 async def candidates(requested, policy, max_tokens=None):
     """All models, best choice first. A model asked for by name goes first, the rest are its fallbacks."""
-    if policy == "cheapest":
-        ordered = sorted(MODELS.values(), key=lambda m: m.usd_in + m.usd_out)
-    elif policy == "best":
-        ordered = sorted(MODELS.values(), key=lambda m: -m.quality)
-    else:  # fastest: measured latency, or the catalog guess for models without traffic yet
-        measured = await redis.hgetall("latency_ms")
-        ordered = sorted(MODELS.values(), key=lambda m: float(measured.get(m.name, m.typical_ms)))
-    if max_tokens and max_tokens < SMALL_ANSWER:
-        ordered.sort(key=lambda m: m.thinks)
-    if requested in MODELS:
-        ordered.sort(key=lambda m: m.name != requested)  # stable sort keeps the policy order for the rest
-    return ordered
+    measured = await redis.hgetall("latency_ms") if policy == "fastest" else {}
+    rank = {"cheapest": lambda m: m.usd_in + m.usd_out, "best": lambda m: -m.quality,
+            # Measured latency, or the catalog's guess for models without traffic yet.
+            "fastest": lambda m: float(measured.get(m.name, m.typical_ms))}[policy]
+    small = bool(max_tokens) and max_tokens < SMALL_ANSWER
+    return sorted(MODELS.values(), key=lambda m: (m.name != requested, small and m.thinks, rank(m)))
 
 
-async def remember_latency(model, ms):
-    """Moving average: one slow call nudges the ranking, it does not flip it."""
+async def note_success(scope, model, ms):
+    await breaker.record_success(scope)
+    # Moving average: one slow call nudges the ranking, it does not flip it.
     old = await redis.hget("latency_ms", model.name)
     await redis.hset("latency_ms", model.name, ms if old is None else 0.8 * float(old) + 0.2 * ms)
 
@@ -47,7 +43,10 @@ async def call(models, send, team_id, chaos_provider, attempts):
     skipped = []
     last_error = ProviderError(503, "no provider available")
 
-    for forced, group in ((False, models), (True, skipped)):
+    def note(model, **what):
+        attempts.append({"model": model.name, "provider": model.provider, **what})
+
+    for last_resort, group in ((False, models), (True, skipped)):
         # Second round: only models we skipped. If nothing else worked, a doubtful one beats giving up.
         # The free quota is checked in both rounds: running over it is never worth it.
         for model in group:
@@ -56,21 +55,17 @@ async def call(models, send, team_id, chaos_provider, attempts):
             # Test chaos must not open the breaker for real traffic, so it gets its own scope per team.
             chaos = model.provider == chaos_provider
             scope = f"chaos-{team_id}:{model.provider}" if chaos else model.provider
-            if not forced:
-                reason = None
-                if await redis.exists(f"cooldown:{model.name}"):
-                    reason = "cooldown"
-                elif not await breaker.allow(scope):
-                    reason = "breaker open"
-                if reason:
-                    attempts.append({"model": model.name, "provider": model.provider, "skipped": reason})
+            if not last_resort:
+                resting = await redis.exists(f"cooldown:{model.name}")
+                if resting or not await breaker.allow(scope):
+                    note(model, skipped="cooldown" if resting else "breaker open")
                     skipped.append(model)
                     continue
 
             for patience in PATIENCE_S:
                 # Simulated failures reach no provider, so they use no quota. Real retries do.
                 if not chaos and not await limits.take_model_quota(model):
-                    attempts.append({"model": model.name, "provider": model.provider, "skipped": "free quota used"})
+                    note(model, skipped="free quota used")
                     break
                 started = time.perf_counter()
                 try:
@@ -79,8 +74,8 @@ async def call(models, send, team_id, chaos_provider, attempts):
                     result = await send(model, patience)
                 except ProviderError as error:
                     last_error = error
-                    attempts.append({"model": model.name, "provider": model.provider, "status": error.status,
-                                     "error": str(error)[:200], "ms": round((time.perf_counter() - started) * 1000)})
+                    note(model, status=error.status, error=str(error)[:200],
+                         ms=round((time.perf_counter() - started) * 1000))
                     if error.rate_limited:
                         # Full, not broken: rest this one model and move on without blaming the provider.
                         wait = min(error.retry_after or DEFAULT_COOLDOWN_S, 3600)
@@ -96,8 +91,7 @@ async def call(models, send, team_id, chaos_provider, attempts):
                         down.add(model.provider)  # after stalls only, another model of this provider may still work
                 else:
                     ms = (time.perf_counter() - started) * 1000
-                    attempts.append({"model": model.name, "provider": model.provider, "status": 200, "ms": round(ms)})
-                    await breaker.record_success(scope)
-                    await remember_latency(model, ms)
+                    note(model, status=200, ms=round(ms))
+                    in_background(note_success(scope, model, ms))
                     return model, result
     raise last_error

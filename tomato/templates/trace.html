@@ -1,25 +1,21 @@
-{% extends "base.html" %}{% import "_tags.html" as tags %}{% block title %}Trace{% endblock %}
+{% extends "base.html" %}{% block title %}Trace{% endblock %}
 {% block main %}
-<p><a href="/traces">All traces</a></p>
-<h1>Request from {{ trace.team }} {{ tags.status(trace) }}</h1>
-<p>{{ trace.ts.strftime("%d %b %Y, %H:%M:%S") }} UTC. Request id <code>{{ trace.id }}</code>{% if trace.trace_group %}, part of <a href="/traces?group={{ trace.trace_group | urlencode }}">agent run {{ trace.trace_group }}</a>{% endif %}</p>
-<p>{{ tags.flags(trace) }}</p>
-{{ tags.hot_path(trace) }}
-<dl class="numbers">
-<div><dt>Total latency</dt><dd>{{ trace.latency_ms | round | int }}<small>ms</small></dd></div>
-<div><dt>Waiting for providers</dt><dd>{{ trace.provider_ms | round | int }}<small>ms</small></dd></div>
-<div><dt>Gateway overhead</dt><dd>{{ (trace.latency_ms - trace.provider_ms) | round | int }}<small>ms</small></dd></div>
-<div><dt>Tokens in / out</dt><dd>{{ trace.prompt_tokens }} / {{ trace.completion_tokens }}</dd></div>
-<div><dt>Cost</dt><dd>₹{{ "%.5f" | format(trace.cost_inr) }}</dd></div>
+<h1>{{ "Answered from the cache" if trace.cache_hit else "Stopped: " ~ (trace.error or "refused").replace("_", " ")[:60] if trace.status >= 400 else "Answered by " ~ trace.model.split("/")[-1] }}</h1>
+<p>Team {{ trace.team }} asked for <code>{{ trace.route }}</code>, routed by <strong>{{ trace.policy }}</strong>{% if trace.prompt_ref %}, with prompt <code>{{ trace.prompt_ref }}</code>{% endif %}{% if trace.ab_variant %}, in A/B arm {{ trace.ab_variant }}{% endif %}, on {{ trace.ts.strftime("%d %b %Y at %H:%M:%S") }} UTC.{% if trace.trace_group %} Part of <a href="/traces?group={{ trace.trace_group | urlencode }}">agent run {{ trace.trace_group }}</a>.{% endif %}</p>
+<div class="panel"><div id="panel"></div></div>
+<script>
+const trace = {{ {"team": trace.team, "error": trace.error, "cache_hit": trace.cache_hit, "attempts": trace.attempts, "request_text": trace.request_text} | tojson }};
+drawPanel($("panel"), Object.fromEntries(trace.attempts.map((attempt) => [attempt.provider, "closed"])), trace);
+</script>
+<dl class="facts">
+<div><dt>Status</dt><dd>{{ trace.status }}</dd></div><div><dt>Total time</dt><dd>{{ trace.latency_ms | ms }}</dd></div>
+<div><dt>Waiting for providers</dt><dd>{{ trace.provider_ms | ms }}</dd></div><div><dt>Gateway's own time</dt><dd>{{ (trace.latency_ms - trace.provider_ms) | ms }}</dd></div>
+<div><dt>Tokens in and out</dt><dd>{{ trace.prompt_tokens }} + {{ trace.completion_tokens }}</dd></div><div><dt>Cost</dt><dd>{{ trace.cost_inr | inr }}</dd></div>
 </dl>
-<section class="block">
-<h2>Routing</h2>
-<p>Asked for <code>{{ trace.route }}</code> with the <strong>{{ trace.policy }}</strong> policy{% if trace.prompt_ref %}, prompt <code>{{ trace.prompt_ref }}</code>{% endif %}{% if trace.ab_variant %}, A/B arm {{ trace.ab_variant }}{% endif %}.</p>
-{% if trace.attempts %}<div class="scroll"><table><tr><th>Try</th><th>Model</th><th>Provider</th><th>Result</th><th class="num">Time</th></tr>
-{% for a in trace.attempts %}<tr><td>{{ loop.index }}</td><td class="mono">{{ a.model }}</td><td>{{ a.provider }}</td><td>{% if a.skipped %}<span class="tag warn">skipped: {{ a.skipped }}</span>{% elif a.status == 200 %}<span class="tag">200</span>{% else %}<span class="tag bad">{{ a.status }}</span> {{ a.error }}{% endif %}</td><td class="num">{{ a.ms if a.ms is defined else "" }}{{ " ms" if a.ms is defined }}</td></tr>{% endfor %}</table></div>
-{% elif trace.cache_hit %}<p>Answered from the semantic cache, so no provider was called.</p>
-{% else %}<p>Refused before any provider was called{% if trace.error %}: <code>{{ trace.error }}</code>{% endif %}.</p>{% endif %}
-</section>
-{% if trace.request_text %}<section class="block"><h2>Question, as the provider saw it <small>after PII redaction</small></h2><pre>{{ trace.request_text }}</pre></section>{% endif %}
-{% if trace.response_text %}<section class="block"><h2>Answer</h2><pre>{{ trace.response_text }}</pre></section>{% endif %}
+{% if trace.attempts %}<section><h2>Every attempt{{ ", with one schema repair" if trace.repaired }}</h2>
+<div class="scroll"><table><tr><th>Try</th><th>Model</th><th>Provider</th><th>Result</th><th class="num">Time</th></tr>
+{% for a in trace.attempts %}<tr><td>{{ loop.index }}</td><td>{{ a.model }}</td><td>{{ a.provider }}</td><td>{% if a.skipped %}<span class="tag warn">skipped, {{ a.skipped }}</span>{% elif a.status == 200 %}<span class="tag">answered</span>{% else %}<span class="tag bad">{{ a.status }}</span> {{ a.error }}{% endif %}</td><td class="num">{{ a.ms | ms if a.ms is defined }}</td></tr>{% endfor %}</table></div></section>{% endif %}
+{% if trace.request_text %}<section><h2>Question, as the provider saw it</h2><pre>{{ trace.request_text }}</pre></section>{% endif %}
+{% if trace.response_text %}<section><h2>Answer</h2><pre>{{ trace.response_text }}</pre></section>{% endif %}
+<p class="soft">Request id <code>{{ trace.id }}</code></p>
 {% endblock %}

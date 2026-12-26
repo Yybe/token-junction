@@ -56,8 +56,9 @@ def clean_message(message, provider):
 def request_for(model, payload, silence_s):
     """silence_s: the longest wait we accept for the next piece of the response."""
     provider = PROVIDERS[model.provider]
-    return client.build_request("POST", f"{provider.base_url}/chat/completions", json=payload, timeout=httpx.Timeout(silence_s, connect=3),
-                                headers={"Authorization": f"Bearer {provider.api_key}"})
+    return client.build_request("POST", f"{provider.base_url}/chat/completions", json=payload,
+                                headers={"Authorization": f"Bearer {provider.api_key}"},
+                                timeout=httpx.Timeout(silence_s, connect=3))
 
 
 def raise_for_status(response):

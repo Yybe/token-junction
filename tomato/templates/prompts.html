@@ -1,14 +1,13 @@
 {% extends "base.html" %}{% block title %}Prompts{% endblock %}
 {% block main %}
 <h1>Prompt registry</h1>
-<p class="lead">Callers send only a prompt's name and its variables. The gateway fills in the live version, so promoting a version changes every caller at once, with no deploy.</p>
-<p>Promoting and saving versions need the admin login.</p>
+<p>Callers send a prompt's name and its variables. The gateway fills in the live version, so promoting a version changes every caller at once, without a deploy. Saving and promoting need a login.</p>
 {% for name, versions in prompts.items() %}
-<section class="block"><h2>{{ name }} <small>{{ versions | length }} version{{ "s" if versions | length != 1 }}</small></h2>
-{% for v in versions %}<form class="row" method="post" action="/prompts/{{ name }}/promote" style="margin-top:12px"><strong>Version {{ v.version }}</strong>{% if v.live %}<span class="tag">live</span>{% else %}<input type="hidden" name="version" value="{{ v.version }}"><button class="quiet">Promote version {{ v.version }} <span class="lock">admin</span></button>{% endif %}</form><pre>{{ v.template }}</pre>{% endfor %}
-</section>{% else %}<p>No prompts yet. Add the first version below.</p>{% endfor %}
-<section class="block"><h2>Add a version <span class="lock" style="color:var(--muted)">admin</span></h2>
-<form method="post" action="/prompts"><label>Prompt name. An existing name adds a new version. <input name="name" required pattern="[\w\-]{1,60}" list="names" style="max-width:320px"></label><datalist id="names">{% for name in prompts %}<option>{{ name }}</option>{% endfor %}</datalist>
+<section><h2>{{ name }}</h2>
+{% for v in versions %}<form class="row" data-post="/api/prompts/{{ name }}/promote"><strong>Version {{ v.version }}</strong>{% if v.live %}<span class="tag">live</span>{% else %}<input type="number" name="version" value="{{ v.version }}" hidden><button class="quiet">Promote version {{ v.version }}</button>{% endif %}</form><pre>{{ v.template }}</pre>{% endfor %}
+</section>{% endfor %}
+<section><h2>Add a version</h2>
+<form data-post="/api/prompts"><label>Prompt name. An existing name adds a new version. <input name="name" required pattern="[\w\-]{1,60}" list="names"></label><datalist id="names">{% for name in prompts %}<option>{{ name }}</option>{% endfor %}</datalist>
 <label style="margin:12px 0">Template. Put variables in double braces, like {{ "{{brand}}" }}. <textarea name="template" required></textarea></label><button>Save version</button></form>
 </section>
 {% endblock %}
