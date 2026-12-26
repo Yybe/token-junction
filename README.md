@@ -94,6 +94,7 @@ Measured on 26 Dec 2026 on a laptop (i9-11900H, Docker Desktop). Overhead is the
 | Load test, 50 streams at once, fake providers, two runs | 947 requests, 0 errors, overhead p50 5 ms, p95 10 to 13 ms |
 | Limited to 0.1 CPU and 512 MB like the free host, fake providers | one at a time p95 3 ms; five at once p95 456 ms |
 | Real Groq and Gemini, one container | 34 of 34 contract tests, 10 of 10 real-provider tests, overhead p95 7 ms |
+| Live link, 26 Dec, real Groq and Gemini | 34 of 34 contract tests; overhead p95 26 ms over 30 requests |
 
 Evals on real models (24 Dec, 10 cases per cell, so a direction and not a proof). Version 2 writes the refund rules into
 the prompt, which makes it longer and about twice as expensive.

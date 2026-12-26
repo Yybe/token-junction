@@ -60,6 +60,8 @@ test("refund agent answers, shows its tools and links to its traces", async ({pa
   await page.goto("/agent");
   await page.getByRole("button", {name: "Ask the agent"}).click();
   await expect(page.locator("#steps")).toContainText("get order", {timeout: 15_000});
+  const tooWide = () => document.documentElement.scrollWidth > document.documentElement.clientWidth;
+  expect(await page.evaluate(tooWide)).toBe(false);
   await page.waitForTimeout(1500); // the traces are stored in the background
   await page.getByRole("link", {name: "See the traces of this run"}).click();
   await expect(page.locator(".departures tr", {hasText: "refund-agent"})).not.toHaveCount(0);
