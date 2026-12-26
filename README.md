@@ -98,13 +98,13 @@ On the dashboard it is the total time minus the time spent on providers.
 | Real Groq and Gemini, one container | 34 of 34 contract tests, 10 of 10 real-provider tests, overhead p95 7 ms |
 | Live link, 26 Dec, real Groq and Gemini | 34 of 34 contract tests; overhead p95 26 ms over 30 requests, 62 ms over a whole day on the dashboard |
 
-Evals on real models (24 Dec, 10 cases per cell, so a direction and not a proof). Version 2 writes the refund rules into
+Evals on real models (run 2 on the live `/evals` page, 27 Dec, 10 cases per cell, so a direction and not a proof). Version 2 writes the refund rules into
 the prompt, which makes it longer and about twice as expensive.
 
 | Model | v1 accuracy | v2 accuracy | v1 cost | v2 cost |
 |---|---|---|---|---|
 | gemini-3.1-flash-lite | 70% | 100% | ₹0.012 | ₹0.028 |
-| openai/gpt-oss-20b | 50% (one call failed) | 100% | ₹0.024 | ₹0.046 |
+| openai/gpt-oss-20b | 60% | 90% | ₹0.029 | ₹0.047 |
 
 ## Known limits
 
