@@ -4,7 +4,6 @@ The route is the site's one picture: six checks in a row, then the providers. Th
 version (home, trace page) and the small one in every row of the trace list.
 """
 import re
-from datetime import timedelta, timezone
 from itertools import groupby
 from pathlib import Path
 
@@ -12,7 +11,6 @@ from fastapi.templating import Jinja2Templates
 
 from . import config
 
-INDIA = timezone(timedelta(hours=5, minutes=30))
 STOPS = ("Key", "Rate limit", "Budget", "Redaction", "Topics", "Cache")
 REFUSED = {  # error code -> (which stop, label, sentence)
     "rate_limit_exceeded": (1, "Rate limit", "Refused: too many requests in one minute."),
@@ -129,10 +127,10 @@ templates.env.filters |= {
     "ms": lambda x: "–" if x is None else f"{x / 1000:.1f} s" if x >= 10_000 else f"{x:,.0f} ms",
     "inr": lambda x: f"₹{x:,.2f}" if x >= 1 or x == 0 else f"₹{x:.5f}" if x >= 0.00001 else "under ₹0.00001",
     "pct": lambda x: f"{x * 100:.0f}%",
-    "when": lambda t, form="%d %b %H:%M:%S": t.astimezone(INDIA).strftime(form),
+    "when": lambda t, form="%d %b %H:%M:%S": t.astimezone(config.INDIA).strftime(form),
     "short": short, "brand": brand, "route": route, "by_model": by_model, "finding": finding}
 # The pages show the judge login only while it is the public one from the README, never one somebody chose.
 PUBLIC_PASSWORD = "all-aboard-2026"
 templates.env.globals |= {
     "judge_password": PUBLIC_PASSWORD if config.LOGINS["judge"] == PUBLIC_PASSWORD else "", "enough": ENOUGH,
-    "changed_lines": changed_lines, "compared": compared, "repo": "https://github.com/Yybe/tomato-ai-gateway"}
+    "changed_lines": changed_lines, "compared": compared, "repo": "https://github.com/Yybe/token-junction"}

@@ -10,6 +10,12 @@ CREATE TABLE IF NOT EXISTS teams (
     cache_enabled   boolean NOT NULL DEFAULT true,
     cache_threshold double precision NOT NULL DEFAULT 0.85,
     cache_ttl_s     int NOT NULL DEFAULT 3600,
+    -- A/B routing: a share of the traffic goes to a second model. NULL = no test running
+    ab_model        text,
+    ab_percent      int NOT NULL DEFAULT 0 CHECK (ab_percent BETWEEN 0 AND 100),
+    -- Shadow traffic: a share of the requests is copied to a candidate after the answer is sent. NULL = no test running
+    shadow_model    text,
+    shadow_percent  int NOT NULL DEFAULT 0 CHECK (shadow_percent BETWEEN 0 AND 100),
     created_at      timestamptz NOT NULL DEFAULT now()
 );
 
@@ -41,6 +47,8 @@ CREATE TABLE IF NOT EXISTS cache_entries (
     response   jsonb NOT NULL,
     expires_at timestamptz NOT NULL
 );
+CREATE INDEX IF NOT EXISTS cache_scope ON cache_entries (team_id, scope);
+
 CREATE TABLE IF NOT EXISTS traces (
     id                uuid PRIMARY KEY,
     ts                timestamptz NOT NULL,
@@ -64,7 +72,8 @@ CREATE TABLE IF NOT EXISTS traces (
     repaired          boolean NOT NULL DEFAULT false,
     attempts          jsonb NOT NULL DEFAULT '[]',
     request_text      text,  -- already redacted
-    response_text     text   -- already redacted
+    response_text     text,  -- already redacted
+    ab_variant        text   -- 'A' = the policy's choice, 'B' = ab_model
 );
 CREATE INDEX IF NOT EXISTS traces_ts ON traces (ts DESC);
 CREATE INDEX IF NOT EXISTS traces_team_ts ON traces (team_id, ts DESC);
@@ -137,20 +146,7 @@ CREATE TABLE IF NOT EXISTS escalations (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
-ALTER TABLE cache_entries ADD COLUMN IF NOT EXISTS words text[];
-CREATE INDEX IF NOT EXISTS cache_scope ON cache_entries (team_id, scope);
-DROP INDEX IF EXISTS cache_words;  -- held the words themselves, and an index entry has room for only 8 KB
-DROP INDEX IF EXISTS cache_lookup;
-ALTER TABLE cache_entries DROP COLUMN IF EXISTS embedding;  -- older versions stored vectors
-
--- A/B routing: a share of a team's traffic goes to a second model, and each trace records its arm.
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS ab_model text;  -- NULL = no test running
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS ab_percent int NOT NULL DEFAULT 0 CHECK (ab_percent BETWEEN 0 AND 100);
-ALTER TABLE traces ADD COLUMN IF NOT EXISTS ab_variant text;  -- 'A' = the policy's choice, 'B' = ab_model
-
--- Shadow traffic: a share of a team's live requests is copied to a candidate model after the answer is sent.
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS shadow_model text;  -- NULL = no shadow test
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS shadow_percent int NOT NULL DEFAULT 0 CHECK (shadow_percent BETWEEN 0 AND 100);
+-- Shadow traffic: the live answer and the candidate's answer to the same request.
 CREATE TABLE IF NOT EXISTS shadow_runs (
     trace_id        uuid PRIMARY KEY,  -- the live request's trace
     ts              timestamptz NOT NULL DEFAULT now(),

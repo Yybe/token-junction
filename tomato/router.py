@@ -9,8 +9,9 @@ from .db import redis
 from .providers import ProviderError
 from .tracing import in_background
 
-# How long to wait for the first piece of an answer. One retry per model: a stalled call usually works at once when sent again (we see this with Gemini),
-# so the first try gives up early. The second is patient, for models that really start late.
+# How long to wait for the first piece of an answer. One retry per model: a stalled call usually works at once when
+# sent again (we see this with Gemini), so the first try gives up early. The second is patient, for models that
+# really start late.
 PATIENCE_S = (8, 20)
 BACKOFF_S = 0.2
 DEFAULT_COOLDOWN_S = 10

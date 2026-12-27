@@ -95,9 +95,8 @@ On the dashboard it is the total time minus the time spent on providers.
 
 | Check | Result |
 |---|---|
-| Load test, 27 Dec, 50 streams at once, fake providers, two runs | 939 requests, 0 errors, overhead p50 6 ms, p95 15 to 16 ms |
+| Load test, 27 Dec, 50 streams at once, fake providers, 11 runs of about 470 requests | 0 errors, overhead p50 6 to 13 ms; p95 28 ms in the median run and under 50 ms in 9 of 11 (the laptop ran about 25 other containers) |
 | Limited to 0.1 CPU and 512 MB like the free host, fake providers | one at a time p95 3 ms; five at once p95 456 ms |
-| Real Groq and Gemini, one container, 26 Dec | 34 of 34 contract tests, 10 of 10 real-provider tests, overhead p95 7 ms |
 | Real Groq, Gemini and OpenRouter, local stack, 27 Dec | 15 of 15 real-provider tests; with the Groq and Gemini keys broken, OpenRouter answered |
 | Live link, 27 Dec, real providers | 39 of 39 contract tests; overhead p50 8 ms, p95 21 ms over the 92 requests of that hour |
 

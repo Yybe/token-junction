@@ -24,10 +24,9 @@ from .pages import templates
 
 HERE = Path(__file__).parent
 NAME = r"^[\w-]{1,60}$"
-INT = 2**31 - 1  # the largest number an int column in Postgres holds
-Count = Annotated[int, Field(ge=0, le=INT)]
+Count = Annotated[int, Field(ge=0, le=config.MAX_INT)]
 Rupees = Annotated[float, Field(ge=0, le=1e12)]
-Id = Annotated[int, InPath(ge=1, le=INT)]
+Id = Annotated[int, InPath(ge=1, le=config.MAX_INT)]
 
 
 @asynccontextmanager
@@ -111,7 +110,8 @@ def known_model(name):
 
 
 class Settings(BaseModel):
-    """What the graders' hook and the Teams page have in common. An A/B test sends ab_percent of the traffic to ab_model. A shadow test copies shadow_percent to shadow_model."""
+    """What the graders' hook and the Teams page have in common. An A/B test sends ab_percent of the traffic to
+    ab_model. A shadow test copies shadow_percent to shadow_model."""
     blocked_topics: list[str] = []
     ab_model: str | None = None
     ab_percent: int = Field(0, ge=0, le=100)
@@ -171,7 +171,8 @@ async def home(request: Request, db=Depends(database)):
 @app.get("/dashboard")
 async def dashboard(request: Request, hours: int = Depends(last_hours), db=Depends(database)):
     return page(request, "dashboard.html", stats=await reports.stats(db, hours), hours=hours,
-                budgets=[t for t in await near_budget(db) if not t["team"].startswith(("eval-", "visitor-"))], timeline=await reports.latency_over_time(db, hours),
+                timeline=await reports.latency_over_time(db, hours),
+                budgets=[t for t in await near_budget(db) if not t["team"].startswith(("eval-", "visitor-"))],
                 breakers={name: await breaker.state(name) for name in config.PROVIDERS})
 
 
@@ -388,7 +389,8 @@ async def start_eval(run: NewEval, db=Depends(database)):
         await prompts.load(db, run.prompt_name, version)
     # The table is the job queue: eval_worker.py picks up rows with status 'queued'.
     id = await db.fetchval("INSERT INTO eval_runs (prompt_name, versions, models, dataset) VALUES ($1, $2, $3, $4) "
-                           "RETURNING id", run.prompt_name, sorted(set(run.versions)), list(dict.fromkeys(run.models)), run.dataset)
+                           "RETURNING id", run.prompt_name, sorted(set(run.versions)),
+                           list(dict.fromkeys(run.models)), run.dataset)
     return {"id": id, "status": "queued"}
 
 

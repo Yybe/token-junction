@@ -1,8 +1,9 @@
 """Requests per minute and monthly budgets. Both are Lua scripts, because "check then add"
 must be one atomic step: two requests arriving together must not both see the last free slot."""
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
+from .config import INDIA
 from .db import redis
 
 # Sliding window: one sorted-set entry per request in the last 60 s.
@@ -38,10 +39,10 @@ return 'ok'
 """
 RESERVE = redis and redis.register_script(RESERVE_LUA)
 
-
 # Replaces the estimate with the real numbers. If Redis lost the spend, it stays lost here: the next request rebuilds
-# it from the traces, and a counter that starts with this one request would stop that. The reservations expire after 5 minutes. If this one is gone already,
-# taking it off again would leave a negative rest, and the team could overspend by that much.
+# it from the traces, and a counter that starts with this one request would stop that. The reservations expire after
+# 5 minutes. If this one is gone already, taking it off again would leave a negative rest, and the team could
+# overspend by that much.
 SETTLE_LUA = """
 for i, field in ipairs({'inr', 'tokens'}) do
   if redis.call('EXISTS', KEYS[1]) == 1 then redis.call('HINCRBYFLOAT', KEYS[1], field, ARGV[i]) end
@@ -51,7 +52,6 @@ for i, field in ipairs({'inr', 'tokens'}) do
 end
 """
 SETTLE = redis and redis.register_script(SETTLE_LUA)
-INDIA = timezone(timedelta(hours=5, minutes=30))
 
 
 async def take_request_slot(key_id, rpm, request_id):

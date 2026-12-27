@@ -1,5 +1,5 @@
 # Test stack: same services, but fake providers with predictable answers. No API keys, no cost.
-#   docker compose -p tomato-test --env-file tests/test.env -f docker-compose.yml -f docker-compose.test.yml up -d --build
+# Started by ./dev.sh up
 services:
   mock-provider:
     image: tomato-app

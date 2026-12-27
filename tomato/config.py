@@ -1,6 +1,7 @@
 """Settings from the environment, and the catalog of models we can route to."""
 import os
 from dataclasses import dataclass, field
+from datetime import timedelta, timezone
 
 # Forgives a value pasted into a host's dashboard with its name or quotes still on it.
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip().removeprefix("DATABASE_URL=").strip("\"' ")
@@ -14,7 +15,10 @@ EVAL_HOOKS = os.environ.get("EVAL_HOOKS") == "1"
 LOGINS = {"admin": os.environ.get("ADMIN_PASSWORD", ""), "judge": os.environ.get("JUDGE_PASSWORD", "")}
 AGENT_API_KEY = os.environ.get("AGENT_API_KEY", "")
 EVALS_API_KEY = os.environ.get("EVALS_API_KEY", "")
-USD_TO_INR = float(os.environ.get("USD_TO_INR", "92.8"))  # rate on 23 Dec 2026
+USD_TO_INR = 92.8  # rate on 23 Dec 2026
+INDIA = timezone(timedelta(hours=5, minutes=30))  # where the teams are: budget months, "yesterday", times on pages
+MAX_INT = 2**31 - 1  # the largest number an int column in Postgres holds
+MAX_BODY_BYTES = 5_000_000  # of one request; the Caddyfile has the same limit
 POLICIES = ("cheapest", "fastest", "best")
 MOCK = os.environ.get("PROVIDERS") == "mock"
 

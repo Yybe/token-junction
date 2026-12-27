@@ -3,8 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
-INT = 2**31 - 1  # the largest number an int column in Postgres holds
+from .config import MAX_INT
 
 
 class Loose(BaseModel):
@@ -37,7 +36,7 @@ class ResponseFormat(Loose):
 
 class PromptRef(Loose):
     name: str
-    version: int | None = Field(None, ge=1, le=INT)
+    version: int | None = Field(None, ge=1, le=MAX_INT)
     variables: dict = {}
 
 
@@ -52,7 +51,7 @@ class ChatRequest(Loose):
     stream_options: StreamOptions | None = None
     tools: list[dict] | None = None
     response_format: ResponseFormat | None = None
-    max_tokens: int | None = Field(None, ge=1, le=INT)
-    max_completion_tokens: int | None = Field(None, ge=1, le=INT)
+    max_tokens: int | None = Field(None, ge=1, le=MAX_INT)
+    max_completion_tokens: int | None = Field(None, ge=1, le=MAX_INT)
     n: Literal[1] | None = None
     prompt: PromptRef | None = None  # our extension: a prompt from the registry

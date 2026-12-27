@@ -3,14 +3,12 @@
 Read-only, and it shows nothing the open dashboard does not show.
 """
 from datetime import date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from . import reports
-
-INDIA = ZoneInfo("Asia/Kolkata")  # "yesterday" means yesterday for Tomato's teams
+from .config import INDIA
 
 
 def build(get_db):

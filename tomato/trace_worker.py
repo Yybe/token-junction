@@ -9,7 +9,7 @@ import logging
 from datetime import datetime
 
 import asyncpg
-from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import RedisError
 
 from . import db
 from .db import redis
@@ -30,14 +30,6 @@ def to_row(fields):
     return [v.replace("\0", "") if isinstance(v := trace.get(c), str) else v for c in COLUMNS]
 
 
-async def rejoin():
-    """A Redis that lost its data has no group either. Without this, no trace would ever be stored again."""
-    try:
-        await join_group()
-    except RedisError:
-        pass  # Redis is still away, the next round tries again
-
-
 async def save(pool, rows):
     try:
         await pool.executemany(INSERT, rows)
@@ -51,10 +43,11 @@ async def save(pool, rows):
 
 
 async def join_group():
+    """At the start, and after every error: a Redis that lost its data has no group either."""
     try:
         await redis.xgroup_create(STREAM, GROUP, id="0", mkstream=True)
-    except ResponseError:
-        pass  # the group already exists
+    except RedisError:
+        pass  # the group exists already, or Redis is away and the next round tries again
 
 
 async def main():
@@ -76,7 +69,7 @@ async def main():
             logging.exception("could not store traces, trying again")
             position = "0"
             await asyncio.sleep(1)
-            await rejoin()
+            await join_group()
 
 
 if __name__ == "__main__":

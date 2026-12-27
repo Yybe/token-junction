@@ -16,5 +16,5 @@ async def connect():
 
     # Hosted Postgres adds options to the URL that asyncpg does not know. The only one we need is "use SSL".
     url, _, options = config.DATABASE_URL.partition("?")
-    return await asyncpg.create_pool(url, min_size=1, max_size=config.DB_POOL_MAX, init=setup, ssl="require" if "ssl" in options else None,
-                                     max_inactive_connection_lifetime=60)
+    return await asyncpg.create_pool(url, min_size=1, max_size=config.DB_POOL_MAX, init=setup,
+                                     ssl="require" if "ssl" in options else None, max_inactive_connection_lifetime=60)

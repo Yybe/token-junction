@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from . import agent, control, eval_worker, gateway, trace_worker
+from .config import MAX_BODY_BYTES
 
 
 @asynccontextmanager
@@ -22,7 +23,6 @@ async def lifespan(_):
 
 
 services = FastAPI(lifespan=lifespan)
-MAX_BODY_BYTES = 5_000_000
 
 
 def limited(receive):

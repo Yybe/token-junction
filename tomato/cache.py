@@ -71,7 +71,8 @@ ORDER_MATTERS = set("to from than before after over into + - * / % < > =".split(
 
 
 def important_words(text):
-    """The words that decide what a question asks: no filler, light word endings, sorted if there are only two, and whether it wants a yes or no.
+    """The words that decide what a question asks: no filler, light word endings, sorted if there are only two, and
+    whether it wants a yes or no.
 
     With two words a new order is a rewording: "reset my password", "my password, how do I reset it". With more it can be
     another question: "Can Alice access Bob's account?" is not "Can Bob access Alice's account?"."""

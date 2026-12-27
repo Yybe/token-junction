@@ -72,7 +72,7 @@ TOOLS = {"get_order": get_order, "issue_refund": issue_refund, "escalate_to_huma
 
 
 def describe(function):
-    parameters = [p for p in function.__code__.co_varnames[1:function.__code__.co_argcount]]
+    parameters = list(function.__code__.co_varnames[1:function.__code__.co_argcount])
     return {"type": "function", "function": {
         "name": function.__name__, "description": function.__doc__,
         "parameters": {"type": "object", "properties": {p: {"type": "string"} for p in parameters},

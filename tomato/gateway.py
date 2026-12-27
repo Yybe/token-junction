@@ -17,12 +17,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from . import breaker, cache, config, db, guardrails, limits, prompts, providers, router, shadow, teams
+from .config import MAX_BODY_BYTES
 from .providers import ProviderError
 from .request_format import ChatRequest
 from .tracing import emit, in_background
-
-
-MAX_BODY_BYTES = 5_000_000  # as in the Caddyfile and all_in_one.py, which guard the other services
 
 
 @asynccontextmanager
@@ -123,7 +121,8 @@ class Call:
             await limits.settle(self.team["id"], *self.reserved, self.cost, self.usage["total_tokens"])
         trace = {
             "id": self.id, "ts": datetime.now(timezone.utc).isoformat(), "team_id": self.team["id"],
-            "trace_group": self.group and guardrails.redact(self.group)[:100], "route": guardrails.redact(self.route)[:100], "policy": self.policy,
+            "trace_group": self.group and guardrails.redact(self.group)[:100],
+            "route": guardrails.redact(self.route)[:100], "policy": self.policy,
             "provider": self.model and self.model.provider, "model": self.model and self.model.name,
             "prompt_ref": self.prompt_ref, "status": status, "error": error,
             "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens, "cost_inr": self.cost,
@@ -267,9 +266,8 @@ async def handle(call, body):
             in_background(cache.store(call.db, team, scope, question, response))
 
     # 6. Blocked topics, the expensive half: "who should I vote for" is politics without saying so.
-    if user_text:
-        if await is_blocked(call, judges, guardrails.topic_check_request(user_text, topics)):
-            raise blocked(", ".join(topics))
+    if user_text and await is_blocked(call, judges, guardrails.topic_check_request(user_text, topics)):
+        raise blocked(", ".join(topics))
 
     # 7. Provider
     call.shadow_body = body
