@@ -99,7 +99,7 @@ On the dashboard it is the total time minus the time spent on providers.
 | Limited to 0.1 CPU and 512 MB like the free host, fake providers | one at a time p95 3 ms; five at once p95 456 ms |
 | Real Groq and Gemini, one container, 26 Dec | 34 of 34 contract tests, 10 of 10 real-provider tests, overhead p95 7 ms |
 | Real Groq, Gemini and OpenRouter, local stack, 27 Dec | 15 of 15 real-provider tests; with the Groq and Gemini keys broken, OpenRouter answered |
-| Live link, 26 Dec, real Groq and Gemini | 34 of 34 contract tests; overhead p95 26 ms over 30 requests, 62 ms over a whole day on the dashboard |
+| Live link, 27 Dec, real providers | 39 of 39 contract tests; overhead p50 8 ms, p95 21 ms over the 92 requests of that hour |
 
 Evals on real models (run 2 on the live `/evals` page, 27 Dec, 10 cases per cell, so a direction and not a proof). Version 2 writes the refund rules into
 the prompt, which makes it longer and about twice as expensive.
