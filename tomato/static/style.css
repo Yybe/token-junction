@@ -48,6 +48,7 @@ footer { border-top: 1px solid var(--line); color: var(--soft); } footer > div {
 .ends li { height: 82px; padding: 28px 0 0 84px; color: var(--soft); } .ends li.ok, .ends li.bad { color: var(--ink); }
 .ends li::before { content: ""; position: absolute; left: 0; top: 38px; width: 60px; height: 6px; background: var(--c); }
 .ends li + li::before { left: 6px; top: -44px; width: 54px; height: 88px; background: none; border: solid var(--c); border-width: 0 0 6px 6px; border-radius: 0 0 0 30px; }
+.ends li + li + li::before { top: -68px; height: 112px; } /* starts where the curve above it leaves the line */
 .ends li::after { content: ""; position: absolute; left: 56px; top: 32px; width: 18px; height: 18px; border: 5px solid var(--c); background: #fff; } .ends li.ok::after, .ends li.bad::after { background: var(--c); }
 .draw li::before { animation: draw .15s linear calc(var(--i) * .15s) backwards; } .draw .ends li::before { animation-duration: .3s; animation-delay: .9s; }
 .draw li::after { animation: appear .1s calc(var(--i) * .15s) backwards; } .draw .ends li::after, .draw .ends p { animation: appear .1s 1.15s backwards; }
@@ -108,7 +109,7 @@ output { color: var(--stop); font-weight: 600; } details { margin-top: 14px; } s
   section { margin-top: 40px; } .two { grid-template-columns: minmax(0, 1fr); } .ask { grid-template-columns: 1fr auto; } .ask textarea { grid-column: 1 / -1; } .ask select { width: 100%; }
   .route { display: block; } .stops { display: block; } .stops li { padding: 0 0 12px 36px; } .stops b { margin: 0; }
   .stops li::before { left: 6px; right: auto; top: 12px; bottom: -12px; width: 6px; height: auto; } .stops li.stop::before, .stops li.home::before { background: var(--idle); } .stops li::after { top: 3px; }
-  .ends li { height: 58px; padding: 0 0 0 66px; } .ends li::before, .ends li + li::before { left: 6px; top: -46px; width: 34px; height: 62px; background: none; border: solid var(--c); border-width: 0 0 6px 6px; border-radius: 0 0 0 18px; } .ends li:first-child::before { top: 0; height: 16px; } .ends li::after { left: 38px; top: 4px; }
+  .ends li { height: 58px; padding: 0 0 0 66px; } .ends li::before, .ends li + li::before { left: 6px; top: -46px; width: 34px; height: 62px; background: none; border: solid var(--c); border-width: 0 0 6px 6px; border-radius: 0 0 0 18px; } .ends li + li + li::before { top: -62px; height: 78px; } .ends li:first-child::before { top: 0; height: 16px; } .ends li::after { left: 38px; top: 4px; }
   .list:not(.traces, .features) { display: block; overflow-x: auto; }
   .traces thead { display: none; } .traces tbody { display: block; } .traces tr { display: grid; grid-template-columns: 1fr auto; border-bottom: 1px solid var(--line); padding: 8px 0; } .traces td { border: 0; padding: 1px 0; }
   .traces td:nth-child(3) { order: -2; } .traces td:nth-child(2) { order: -1; text-align: right; } .traces td:nth-child(4) { text-align: right; } .traces td:nth-child(7) { display: none; }

@@ -35,5 +35,5 @@
 <table class="list"><thead><tr><th>Model</th><th>Provider</th><th class="num">Requests</th><th class="num">p50</th><th class="num">p95</th><th class="num">Spend</th></tr></thead><tbody>
 {% for x in stats.by_model %}<tr><td>{{ x.model }}</td><td>{{ x.provider }}</td><td class="num">{{ x.requests }}</td><td class="num">{{ x.p50_ms | ms }}</td><td class="num">{{ x.p95_ms | ms }}</td><td class="num">{{ x.spend_inr | inr }}</td></tr>
 {% else %}<tr><td colspan="6">No model answered in this window.</td></tr>{% endfor %}</tbody></table>
-<p class="soft">Circuit breakers now: {% for name, state in breakers.items() %}{{ name | title }} {{ state }}{{ ", " if not loop.last }}{% endfor %}. Closed means healthy.</p></section>
+<p class="soft">Circuit breakers now: {% for name, state in breakers.items() %}{{ name | brand }} {{ state }}{{ ", " if not loop.last }}{% endfor %}. Closed means healthy.</p></section>
 {% endblock %}

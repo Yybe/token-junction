@@ -75,7 +75,10 @@ async def complete(model, body, silence_s):
     try:
         response = await client.send(request_for(model, build_payload(model, body), silence_s))
         raise_for_status(response)
-        return response.json()
+        answer = response.json()
+        if not answer.get("choices"):  # OpenRouter can report an error with status 200
+            raise ProviderError(502, str(answer.get("error", "provider sent no answer"))[:300])
+        return answer
     except httpx.TimeoutException:
         raise ProviderError(504, "provider timed out")
     except (httpx.HTTPError, json.JSONDecodeError) as error:

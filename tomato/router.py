@@ -24,7 +24,17 @@ async def candidates(requested, policy, max_tokens=None):
             # Measured latency, or the catalog's guess for models without traffic yet.
             "fastest": lambda m: float(measured.get(m.name, m.typical_ms))}[policy]
     small = bool(max_tokens) and max_tokens < SMALL_ANSWER
-    return sorted(MODELS.values(), key=lambda m: (m.name != requested, small and m.thinks, rank(m)))
+    return sorted(MODELS.values(), key=lambda m: (m.name != requested, m.backup, small and m.thinks, rank(m)))
+
+
+async def within(seconds, work):
+    """The HTTP timeout only notices silence. OpenRouter sends keep-alive bytes while it waits, so a call that hangs
+    there never looks silent. This limits the whole wait for an answer, or for the first piece of a stream."""
+    try:
+        async with asyncio.timeout(seconds):
+            return await work
+    except TimeoutError:
+        raise ProviderError(504, "provider timed out")
 
 
 async def note_success(scope, model, ms):
@@ -74,7 +84,7 @@ async def call(models, send, team_id, chaos_provider, attempts):
                 try:
                     if chaos:
                         raise ProviderError(503, "chaos: simulated outage")
-                    result = await send(model, patience)
+                    result = await within(patience, send(model, patience))
                 except ProviderError as error:
                     last_error = error
                     note(model, status=error.status, error=str(error)[:200],

@@ -26,6 +26,10 @@ WHY = {"free quota used": "had no free quota left", "cooldown": "was resting aft
        "provider stalled": "did not answer in time", 429: "was at its rate limit", 504: "did not answer in time"}
 
 
+def brand(provider):
+    return "OpenRouter" if provider == "openrouter" else provider.title()
+
+
 def short(model):
     return (model or "").split("/")[-1]
 
@@ -67,18 +71,18 @@ def answered(tries, trace):
     why = WHY.get(first.get("skipped")) or WHY.get(first.get("status")) or f"failed ({first.get('status')})"
     who = short(first["model"])
     if first["provider"] != trace["provider"]:
-        who, winner = f"{first['provider'].title()} ({who})", f"{trace['provider'].title()} ({winner})"
+        who, winner = f"{brand(first['provider'])} ({who})", f"{brand(trace['provider'])} ({winner})"
     return "warn", "Fallback", f"{who} {why}, so {winner} answered."
 
 
 def end(name, tries):
     for a in tries:
         if a.get("status") == 200:
-            return {"name": name.title(), "state": "ok", "note": f"{short(a['model'])} answered in {a['ms']:,} ms"}
+            return {"name": brand(name), "state": "ok", "note": f"{short(a['model'])} answered in {a['ms']:,} ms"}
     if not tries:
-        return {"name": name.title(), "state": "off", "note": "not needed"}
+        return {"name": brand(name), "state": "off", "note": "not needed"}
     a = tries[-1]
-    return {"name": name.title(), "state": "bad", "note": f"{short(a['model'])} " + (
+    return {"name": brand(name), "state": "bad", "note": f"{short(a['model'])} " + (
         WHY.get(a.get("skipped")) or WHY.get(a.get("status")) or f"failed ({a.get('status')})")}
 
 
@@ -126,7 +130,7 @@ templates.env.filters |= {
     "inr": lambda x: f"₹{x:,.2f}" if x >= 1 or x == 0 else f"₹{x:.5f}" if x >= 0.00001 else "under ₹0.00001",
     "pct": lambda x: f"{x * 100:.0f}%",
     "when": lambda t, form="%d %b %H:%M:%S": t.astimezone(INDIA).strftime(form),
-    "short": short, "route": route, "by_model": by_model, "finding": finding}
+    "short": short, "brand": brand, "route": route, "by_model": by_model, "finding": finding}
 # The pages show the judge login only while it is the public one from the README, never one somebody chose.
 PUBLIC_PASSWORD = "all-aboard-2026"
 templates.env.globals |= {

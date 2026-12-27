@@ -6,7 +6,7 @@ One Python package (`tomato/`), five small services, Postgres for what must surv
 flowchart LR
   client([Team's app]) -->|/v1/*| gateway
   agent[refund agent] -->|same API as any team| gateway
-  gateway -->|HTTP| providers([Groq, Gemini])
+  gateway -->|HTTP| providers([Groq, Gemini, OpenRouter])
   gateway <-->|limits, budgets, breaker| redis[(Redis)]
   gateway <-->|keys, prompts, cache| postgres[(Postgres)]
   gateway -.->|trace, after the answer| redis
@@ -36,7 +36,7 @@ Locally each service has its own container behind Caddy. The free host gives us 
 4. `cache.py` and `guardrails.py`: when an answer may be reused, what is removed, what is refused.
 5. `control.py`, `reports.py` and `pages.py`: the endpoints, the SQL, and how a trace becomes a drawn route.
 
-The rest is small: `providers.py` (HTTP to Groq and Gemini), `prompts.py`, `teams.py`, `tracing.py`, `shadow.py`,
+The rest is small: `providers.py` (HTTP to the LLM providers), `prompts.py`, `teams.py`, `tracing.py`, `shadow.py`,
 `config.py` (settings and model catalog), `request_format.py`, `seed.py` (demo data), `mcp_server.py`, `db.py`.
 
 ## One request
@@ -71,7 +71,9 @@ One breaker per provider, stored in Redis so all gateway processes agree.
 - If every model is skipped, the skipped ones are tried anyway, without asking the breaker. A doubtful provider beats a
   certain error.
 - **A provider that hangs** gets 8 s, then 20 s on a second try. After that the other provider is next, and the hanging
-  one's other models are only the last resort.
+  one's other models are only the last resort. The clock covers the whole wait, because OpenRouter sends keep-alive bytes
+  that would hide a hang from an ordinary HTTP timeout.
+- **Backup models** (OpenRouter) come after all others under every policy, because 50 free calls per day would be gone in minutes.
 
 ### How does the cache avoid wrong answers?
 

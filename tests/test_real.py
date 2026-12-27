@@ -1,4 +1,4 @@
-"""Checks against the REAL Groq and Gemini APIs, through the gateway. About 20 provider calls, so it only runs when
+"""Checks against the REAL provider APIs, through the gateway. About 25 provider calls, so it only runs when
 asked: ./dev.sh real (local stack) or BASE_URL=<live link> ./dev.sh real. test_contract.py also works on the live link."""
 import json
 import os
@@ -9,10 +9,12 @@ import pytest
 
 BASE_URL = os.environ.get("BASE_URL", "http://localhost")
 pytestmark = pytest.mark.skipif(not os.environ.get("REAL"), reason="spends free quota, set REAL=1")
-MAIN = {"groq": "openai/gpt-oss-20b", "gemini": "gemini-3.1-flash-lite"}
+MAIN = {"groq": "openai/gpt-oss-20b", "gemini": "gemini-3.1-flash-lite",
+        "openrouter": "nvidia/nemotron-3.5-super-vl:free"}
 # Published list prices in USD per 1M tokens, written out again here so a typo in the catalog is caught.
 PRICES = {"openai/gpt-oss-20b": (0.17, 0.36), "openai/gpt-oss-120b": (0.33, 0.71), "qwen/qwen3.8-27b": (0.80, 4.00),
-          "gemini-3.1-flash-lite": (0.25, 1.50), "gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3-flash-preview": (0.50, 3.00)}
+          "gemini-3.1-flash-lite": (0.25, 1.50), "gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3-flash-preview": (0.50, 3.00),
+          "nvidia/nemotron-3.5-super-vl:free": (0.15, 0.47), "prime-intellect/intellect-4:free": (0.10, 0.40)}
 PINNED = {"X-Tomato-No-Fallback": "1", "X-Tomato-Cache": "off"}
 ORDER_TOOL = {"type": "function", "function": {
     "name": "get_order", "description": "Look up an order by its id",
@@ -37,6 +39,8 @@ def trace(http, id):
 
 @pytest.mark.parametrize("model", PRICES)
 def test_every_model_streams_and_is_priced_right(http, client, model):
+    if "intellect" in model:  # its free pool is shared and often full, so wait and ask again
+        client = client.with_options(max_retries=6)
     chunks = list(client.chat.completions.create(
         model=model, stream=True, stream_options={"include_usage": True}, extra_headers=PINNED,
         messages=[{"role": "user", "content": "What is 6 times 7? Reply with the number only."}]))
@@ -47,7 +51,8 @@ def test_every_model_streams_and_is_priced_right(http, client, model):
     assert t["cost_inr"] == pytest.approx(price, rel=1e-6)
 
 
-@pytest.mark.parametrize("caller, answerer", [("groq", "gemini"), ("gemini", "groq")])
+@pytest.mark.parametrize("caller, answerer", [("groq", "gemini"), ("gemini", "groq"),
+                                              ("openrouter", "groq"), ("gemini", "openrouter")])
 def test_tool_call_started_by_one_provider_is_finished_by_the_other(client, caller, answerer):
     """What a fallback in the middle of an agent run looks like."""
     ask = lambda provider, messages: client.chat.completions.create(

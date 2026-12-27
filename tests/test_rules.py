@@ -170,7 +170,26 @@ def test_half_open_lets_one_probe_through_and_its_result_decides(quick_breaker):
     asyncio.run(story())
 
 
+# --- Router: backup models ---
+
+@pytest.mark.parametrize("policy", ["cheapest", "best"])
+def test_a_backup_model_is_tried_last_even_if_it_looks_better(monkeypatch, policy):
+    models = [config.Model("backup", "c", 0.1, 0.1, 9, 1, backup=True),
+              config.Model("thinker", "a", 1, 1, 5, 1, thinks=True), config.Model("plain", "b", 2, 2, 4, 1)]
+    monkeypatch.setattr(router, "MODELS", {m.name: m for m in models})
+    order = lambda *args: [m.name for m in asyncio.run(router.candidates(*args))]
+    assert order("auto", policy) == ["thinker", "plain", "backup"]
+    assert order("auto", policy, 10) == ["plain", "thinker", "backup"], "also when the answer must be small"
+    assert order("backup", policy)[0] == "backup", "asked for by name it goes first"
+
+
 # --- Router: a provider that hangs ---
+
+def test_a_call_that_only_sends_keep_alive_bytes_is_given_up():
+    with pytest.raises(ProviderError) as error:
+        asyncio.run(router.within(0.05, asyncio.sleep(5)))
+    assert error.value.status == 504
+
 
 def test_a_hanging_provider_costs_one_model_not_all_of_them(quick_breaker, monkeypatch):
     """Two waits on one model, then the other provider. The hanging provider's second model is only the last resort."""

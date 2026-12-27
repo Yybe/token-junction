@@ -39,6 +39,7 @@ class Model:
     # Our own caps, at or below the provider's free tier. We stop calling before the provider would have to.
     per_minute: int = 10
     per_day: int = 95
+    backup: bool = False  # only after all other models, unless a caller asks for it by name
 
     def cost_inr(self, prompt_tokens, completion_tokens):
         usd = (prompt_tokens * self.usd_in + completion_tokens * self.usd_out) / 1_000_000
@@ -63,11 +64,15 @@ else:
         Provider("groq", "https://api.groq.com/openai/v1", os.environ.get("GROQ_API_KEY", "")),
         Provider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
                  os.environ.get("GEMINI_API_KEY", "")),
+        Provider("openrouter", "https://openrouter.ai/api/v1", os.environ.get("OPENROUTER_API_KEY", "")),
     ]
     # Prices are the paid list prices (Dec 2026). We pay nothing on the free tiers, but budgets need a real price.
     # Groq publishes its free limits: 10 per minute and 100 per day per model. Google shows them only in AI Studio,
     # so the Gemini caps are cautious guesses. If they are too high, Gemini answers 429 and we fall back.
     _gemini = {"extra": {"reasoning_effort": "minimal"}, "per_minute": 12, "per_day": 400}
+    # OpenRouter allows 50 free calls per day for the whole account, not per model, so its models share that and only
+    # step in when Groq and Gemini cannot answer. Prices are those of the same models without ":free".
+    _openrouter = {"per_minute": 10, "per_day": 24, "backup": True}
     _models = [
         Model("openai/gpt-oss-20b", "groq", 0.17, 0.36, 4, 500, {"reasoning_effort": "low"}, thinks=True),
         Model("openai/gpt-oss-120b", "groq", 0.33, 0.71, 8, 600, {"reasoning_effort": "low"}, thinks=True),
@@ -76,6 +81,10 @@ else:
         Model("gemini-3.5-flash-lite", "gemini", 0.30, 2.50, 6, 2000, **_gemini),
         # Spare capacity: its own free quota, so Gemini can still answer when the two models above are used up.
         Model("gemini-3-flash-preview", "gemini", 0.50, 3.00, 8, 1000, **_gemini),
+        Model("nvidia/nemotron-3.5-super-vl:free", "openrouter", 0.15, 0.47, 6, 800,
+              {"reasoning": {"enabled": False}}, **_openrouter),
+        Model("prime-intellect/intellect-4:free", "openrouter", 0.10, 0.40, 7, 2000,
+              {"reasoning": {"effort": "low"}}, thinks=True, **_openrouter),  # refuses to turn thinking off
     ]
 
 # A provider without a key does not exist as far as routing is concerned.
