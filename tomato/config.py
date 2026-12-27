@@ -39,7 +39,7 @@ class Model:
     # Our own caps, at or below the provider's free tier. We stop calling before the provider would have to.
     per_minute: int = 10
     per_day: int = 95
-    judges_topics: bool = True  # good enough to decide whether a message is about a blocked topic
+    can_check_topics: bool = True  # good enough to decide whether a message is about a blocked topic
 
     def cost_inr(self, prompt_tokens, completion_tokens):
         usd = (prompt_tokens * self.usd_in + completion_tokens * self.usd_out) / 1_000_000
@@ -49,15 +49,16 @@ class Model:
 # Reasoning is turned down everywhere: thinking tokens cost money and delay the first token.
 if MOCK:
     _mock = "http://mock-provider:8000"
-    _providers = [Provider(n, f"{_mock}/{n}", "x") for n in ("mock-a", "mock-b", "mock-c")]
+    _providers = [Provider(n, f"{_mock}/{n}", "x") for n in ("mock-a", "mock-b", "mock-c", "mock-d")]
     _many = {"per_minute": 10**6, "per_day": 10**6}
     _models = [
         Model("mock-cheap", "mock-a", 0.1, 0.2, 1, 300, thinks=True, **_many),
         Model("mock-fast", "mock-b", 0.5, 1.0, 2, 50, **_many),
-        Model("mock-best", "mock-b", 5.0, 10.0, 9, 500, judges_topics=False, **_many),
+        Model("mock-best", "mock-b", 5.0, 10.0, 9, 500, can_check_topics=False, **_many),
         Model("mock-tiny", "mock-c", 80, 80, 0, 9000, per_day=2),
         Model("mock-limited", "mock-c", 90, 90, 0, 9000, **_many),  # always 429
         Model("mock-broken", "mock-c", 99, 99, 0, 9999, **_many),   # always 500
+        Model("mock-frail", "mock-d", 99, 99, 0, 9999, **_many),    # for tests that open the breaker
     ]
 else:
     _providers = [
@@ -73,7 +74,7 @@ else:
     # OpenRouter allows 20 free calls per minute and 50 per day for the whole account, not per model, so its two models
     # share that. Prices are those of the same models without ":free". Both missed 3 of 4 political questions when we
     # tried them as topic judges, so they only write answers.
-    _openrouter = {"extra": {"reasoning": {"enabled": False}}, "per_minute": 10, "per_day": 24, "judges_topics": False}
+    _openrouter = {"extra": {"reasoning": {"enabled": False}}, "per_minute": 10, "per_day": 24, "can_check_topics": False}
     _models = [
         Model("openai/gpt-oss-20b", "groq", 0.17, 0.36, 4, 500, {"reasoning_effort": "low"}, thinks=True),
         Model("openai/gpt-oss-120b", "groq", 0.33, 0.71, 8, 600, {"reasoning_effort": "low"}, thinks=True),

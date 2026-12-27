@@ -1,9 +1,13 @@
 """Teams and API keys: written by the control plane, read by the gateway."""
 import hashlib
+import logging
 import secrets
 import time
 
+import asyncpg
+
 CACHE_S = 5  # an admin change reaches the hot path within this many seconds
+OUTAGE_S = 900  # if Postgres is down, a team we know keeps working this long
 _cache = {}
 
 
@@ -18,14 +22,25 @@ async def find_by_key(db, key):
     team, expires = _cache.get(key_hash, (None, 0))
     if time.monotonic() < expires:
         return team
-    row = await db.fetchrow(
-        "SELECT t.*, k.id AS key_id, k.rpm, "
-        "  (SELECT coalesce(jsonb_object_agg(r.name, r.policy), '{}') FROM routes r WHERE r.team_id = t.id) AS routes "
-        "FROM api_keys k JOIN teams t ON t.id = k.team_id WHERE k.key_hash = $1 AND NOT k.revoked", key_hash)
+    try:
+        row = await load(db, key_hash)
+    except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
+        if team is None or time.monotonic() > expires + OUTAGE_S:
+            raise
+        logging.warning("Postgres is not reachable, using the settings we remember for team %s", team["id"])
+        return team
     if row is None:
+        _cache.pop(key_hash, None)
         return None
     _cache[key_hash] = (dict(row), time.monotonic() + CACHE_S)
     return dict(row)
+
+
+async def load(db, key_hash):
+    return await db.fetchrow(
+        "SELECT t.*, k.id AS key_id, k.rpm, "
+        "  (SELECT coalesce(jsonb_object_agg(r.name, r.policy), '{}') FROM routes r WHERE r.team_id = t.id) AS routes "
+        "FROM api_keys k JOIN teams t ON t.id = k.team_id WHERE k.key_hash = $1 AND NOT k.revoked", key_hash)
 
 
 async def create_key(db, team_id, rpm=600, key=None):

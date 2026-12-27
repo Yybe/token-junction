@@ -51,7 +51,8 @@ The rest is small: `providers.py` (HTTP to the LLM providers), `prompts.py`, `te
    removed, so the provider, the cache and the traces only ever see the clean text.
 5. **Blocked topics.** First the word itself, later a small LLM call, because "who should I vote for" never says "politics".
    Both read all user messages and the prompt variables, so the question cannot hide in an earlier message.
-   Models marked `judges_topics=False` in `config.py` never do the LLM check, because they get it wrong too often.
+   Models marked `can_check_topics=False` in `config.py` never do the LLM check, because they get it wrong too often.
+   If the answer is neither yes nor no, a second model is asked. If that is unclear too, the caller gets a 503, not a guess.
 6. **Cache**, then **provider** with retry and fallback.
 
 ### Where does the hot path end?
@@ -67,11 +68,14 @@ One breaker per provider, stored in Redis so all gateway processes agree.
 - **Closed to open:** 5 failures (5xx, timeout, broken connection) without a success in between, each within 60 s of the last.
 - **Open:** the provider is skipped for 30 s, so callers do not wait for a dead one.
 - **Half-open:** then exactly one request goes through as a probe. It works: closed. It fails: open for 30 s more.
-- **A 429 does not count.** The provider is healthy, only full. That one model rests for `Retry-After`.
+- **Streams count when they end.** One that breaks in the middle is a failure, although its start looked fine.
+- **A 429 does not count.** The provider is healthy, only full. That one model rests for `Retry-After`, or for an hour if
+  the provider says that the day's quota is used up.
 - **Chaos tests** use the same code but a separate breaker per team, so a test header cannot hurt real traffic.
 - If every model is skipped, the skipped ones are tried anyway, without asking the breaker. A doubtful provider beats a
   certain error.
-- **A provider that hangs** gets 8 s, then 20 s on a second try. After that the other provider is next, and the hanging
+- **A provider that hangs** gets 8 s for the first piece of its answer, then 20 s on a second try. We ask for every answer as
+  a stream, even if the caller did not, so a long answer is not mistaken for a hanging provider. After that the other provider is next, and the hanging
   one's other models are only the last resort. The clock covers the whole wait, because OpenRouter sends keep-alive bytes
   that would hide a hang from an ordinary HTTP timeout.
 
@@ -82,13 +86,13 @@ Similarity alone is not safe: "capital of Korea" and "capital of South Korea" sc
 1. **Same team and same scope.** The scope is a hash of everything except the last question: system prompt, history,
    model, temperature, format, prompt version, blocked topics, A/B arm.
 2. **Same important words.** Filler and word endings are ignored, everything else must match: "who was" is not
-   "who is". One extra or swapped word is a miss. The order must match too, except when only two words are left ("reset my password").
+   "who is", "size S" is not "size M", and "can I cancel" (yes or no) is not "how do I cancel". One extra or swapped word is a miss. The order must match too, except when only two words are left ("reset my password").
 3. **Similar meaning.** The embeddings must reach the team's threshold (0.85 by default).
 4. **Never cached:** tools, images, personal data, and answers that were cut off. After redaction, "status for 98765…"
    and "status for 91234…" are the same text, so those must never share an answer.
 
 The price is a lower hit rate: "money back" and "refund" is a miss. A miss costs a fraction of a rupee, a wrong answer
-costs trust. Gate 2 is an indexed query, so a miss computes no embedding at all.
+costs trust. Gates 1 and 2 are one hash and one indexed query, so a miss computes no embedding at all.
 
 ## Data model
 
@@ -100,9 +104,9 @@ costs trust. Gate 2 is an indexed query, so a miss computes no embedding at all.
 | `prompts`, `live_prompts` | every version of a prompt, and which one is live; promoting updates one row |
 | `datasets`, `eval_runs`, `eval_results` | test cases, the job queue, one row per answer |
 | `shadow_runs` | live answer and candidate answer side by side |
-| `orders`, `refunds` | mock data of the refund agent |
+| `orders`, `refunds`, `escalations` | mock data of the refund agent, and the cases it handed to a human |
 
-Redis: `rpm:*`, `spent:*`, `reserved:*`, `quota:*`, `cooldown:*`, `breaker:*`, `latency_ms`, and the trace stream.
+Redis: `rpm:*`, `spent:*`, `reserved:*`, `quota:*`, `cooldown:*`, `breaker:*`, `latency:*`, and the trace stream.
 If Redis loses its data, the spend is rebuilt from `traces`.
 
 ## Trade-offs
@@ -127,5 +131,6 @@ of requests. A shadow test only watches: the candidate gets a copy after the ans
    machines work at once, because all shared state is in Redis.
 3. **The single trace worker.** Traces queue in Redis, capped at about 100,000 (less on the free host, where Redis has
    40 MB). Fix: more workers in the same group, each with its own name instead of the fixed `worker-1`.
-4. **Redis and Postgres are single points of failure.** Every request needs Redis for its limits, and Postgres for the key
-   and the cache. If one is down, callers get a 500. Fix: replicas with failover, and treating a failed cache lookup as a miss.
+4. **Redis and Postgres are single points of failure.** Every request needs Redis for its limits. If it is down,
+   callers get a 500. Without Postgres, teams seen before keep working for 15 minutes, without cache and named prompts, and
+   their traces wait in Redis. New teams get a 500. Fix: replicas with failover.

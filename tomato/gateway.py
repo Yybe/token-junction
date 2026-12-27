@@ -16,10 +16,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from . import cache, config, db, guardrails, limits, prompts, providers, router, shadow, teams
+from . import breaker, cache, config, db, guardrails, limits, prompts, providers, router, shadow, teams
 from .providers import ProviderError
 from .request_format import ChatRequest
 from .tracing import emit, in_background
+
+
+MAX_BODY_BYTES = 5_000_000  # as in the Caddyfile and all_in_one.py, which guard the other services
 
 
 @asynccontextmanager
@@ -87,9 +90,8 @@ class Call:
     def add_usage(self, usage, prompt_chars, output_chars):
         """Counts what the provider reports. Without a report (stream cut off) we estimate 4 characters per token."""
         usage = usage or {"prompt_tokens": prompt_chars // 4, "completion_tokens": output_chars // 4}
-        prompt = usage.get("prompt_tokens") or prompt_chars // 4
-        # Some providers count thinking only in the total, and bill it as output.
-        completion = max(usage.get("completion_tokens") or 0, (usage.get("total_tokens") or 0) - prompt)
+        prompt, completion = providers.count_tokens(usage)
+        prompt = prompt or prompt_chars // 4
         self.prompt_tokens += prompt
         self.completion_tokens += completion
         self.cost += self.model.cost_inr(prompt, completion)
@@ -106,10 +108,11 @@ class Call:
                     "model": model, "choices": choices, **extra})
 
     def headers(self):
-        return {"x-tomato-request-id": self.id, "x-tomato-cache": "hit" if self.cache_hit else "miss",
+        known = {"x-tomato-cost-inr": f"{self.cost:.6f}"} if self.finished else {}  # a stream has only started here
+        return {**known, "x-tomato-request-id": self.id, "x-tomato-cache": "hit" if self.cache_hit else "miss",
                 "x-tomato-provider": self.model.provider if self.model else "cache",
                 "x-tomato-model": self.model.name if self.model else "cache",
-                "x-tomato-fallback": str(self.fallback).lower(), "x-tomato-cost-inr": f"{self.cost:.6f}"}
+                "x-tomato-fallback": str(self.fallback).lower()}
 
     async def finish(self, status=200, error=None):
         """Books the real cost and hands off the trace. Safe to call twice; only the first call counts."""
@@ -120,7 +123,7 @@ class Call:
             await limits.settle(self.team["id"], *self.reserved, self.cost, self.usage["total_tokens"])
         trace = {
             "id": self.id, "ts": datetime.now(timezone.utc).isoformat(), "team_id": self.team["id"],
-            "trace_group": self.group, "route": guardrails.redact(self.route), "policy": self.policy,
+            "trace_group": self.group and guardrails.redact(self.group)[:100], "route": guardrails.redact(self.route)[:100], "policy": self.policy,
             "provider": self.model and self.model.provider, "model": self.model and self.model.name,
             "prompt_ref": self.prompt_ref, "status": status, "error": error,
             "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens, "cost_inr": self.cost,
@@ -144,6 +147,7 @@ def sse(event):
 @app.head("/healthz")
 @app.get("/healthz")
 async def healthz():
+    await db.redis.ping()
     return {"ok": True}
 
 
@@ -156,7 +160,8 @@ async def list_models():
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
     database = request.app.state.db
-    key = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    scheme, _, key = request.headers.get("authorization", "").partition(" ")
+    key = key.strip() if scheme.lower() == "bearer" else ""
     team = await teams.find_by_key(database, key) if key else None
     if team is None:
         raise ApiError(401, "invalid_api_key", "Missing or unknown API key. Send Authorization: Bearer <key>.",
@@ -185,14 +190,22 @@ async def chat_completions(request: Request):
 
 
 async def read_body(request):
+    raw, size = bytearray(), 0
+    async for part in request.stream():  # to the end even if it is too much, or the caller never sees our answer
+        size += len(part)
+        if size <= MAX_BODY_BYTES:
+            raw += part
+    if size > MAX_BODY_BYTES:
+        raise ApiError(413, "request_too_large", f"The request body may have {MAX_BODY_BYTES // 1_000_000} MB.")
     try:
-        body = await request.json()
+        body = json.loads(raw)
         ChatRequest.model_validate(body)  # only a check; we keep working with the plain dict
-        json.dumps(body, ensure_ascii=False).encode()  # half an emoji cannot be sent on, and fails here
+        # Half an emoji and NaN cannot be sent on. They fail here, and not later as a bug.
+        json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
     except ValidationError as error:
         problem = error.errors()[0]
         raise ApiError(400, "invalid_request", f"{'.'.join(map(str, problem['loc'])) or 'body'}: {problem['msg']}")
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ApiError(400, "invalid_json", "The request body is not valid JSON.")
     messages = [{**m, "role": "system"} if m["role"] == "developer" else m for m in body["messages"]]
     return {**body, "messages": messages}
@@ -214,10 +227,10 @@ async def handle(call, body):
     if not models:  # no provider key is configured
         raise ProviderError(503, "no LLM provider is configured")
     choose_ab_arm(call, models)
-    judges = [m for m in models if m.judges_topics]
+    judges = [m for m in models if m.can_check_topics]
     if call.pinned:
         models = models[:1]
-    prompt_guess, output_guess = len(json.dumps(body["messages"])) // 4, call.max_tokens or 256
+    prompt_guess, output_guess = guardrails.estimate_tokens(body["messages"]), call.max_tokens or 256
     reserved = (models[0].cost_inr(prompt_guess, output_guess), prompt_guess + output_guess)
     exhausted = await limits.reserve(call.db, team, *reserved)
     if exhausted:
@@ -255,10 +268,7 @@ async def handle(call, body):
 
     # 6. Blocked topics, the expensive half: "who should I vote for" is politics without saying so.
     if user_text:
-        verdict = await complete(call, judges, guardrails.topic_check_request(user_text, topics))
-        for attempt in call.attempts:
-            attempt["purpose"] = "topic check"
-        if "yes" in (verdict["choices"][0]["message"]["content"] or "").lower():
+        if await is_blocked(call, judges, guardrails.topic_check_request(user_text, topics)):
             raise blocked(", ".join(topics))
 
     # 7. Provider
@@ -266,13 +276,30 @@ async def handle(call, body):
     if schema is not None:
         response = await complete_with_schema(call, models, body, schema)
     elif call.streamed:
-        chunks = await run(call, models, lambda model, patience: first_chunk(providers.stream(model, body, patience)))
+        chunks = await run(call, models, lambda model, patience: providers.first_chunk(
+            providers.stream(model, body, patience), patience))
         return StreamingResponse(relay(call, chunks, remember), media_type="text/event-stream")
     else:
         response = await complete(call, models, body)
     if remember and response["choices"][0]["finish_reason"] == "stop":  # never cache a cut-off answer
         remember(response)
     return await answer(call, response)
+
+
+async def is_blocked(call, judges, question):
+    """Asks a second model if the first says neither yes nor no, for example because it only thought. Never guesses:
+    an unclear answer must not open the guardrail."""
+    try:
+        for _ in range(2):
+            response = await complete(call, judges, question)
+            if verdict := guardrails.verdict(response["choices"][0]["message"]["content"]):
+                return verdict == "yes"
+            judges = [m for m in judges if m is not call.model] or judges
+        raise ProviderError(502, "no model gave a clear answer to the topic check")
+    finally:
+        for attempt in call.attempts:
+            attempt["purpose"] = "topic check"
+        call.fallback = False  # the trace says who gave the answer, not who did the check
 
 
 def blocked(topic):
@@ -314,7 +341,7 @@ async def complete(call, models, body):
 
 
 async def complete_with_schema(call, models, body, schema):
-    body = guardrails.with_schema_instruction(body, schema)
+    call.shadow_body = body = guardrails.with_schema_instruction(body, schema)
     for attempt in ("first", "repair"):
         response = await complete(call, models, body)
         message = response["choices"][0]["message"]
@@ -350,20 +377,6 @@ async def answer(call, response):
     return StreamingResponse(iter([*events, "data: [DONE]\n\n"]), media_type="text/event-stream")
 
 
-async def first_chunk(chunks):
-    """Waits for the first chunk, so that a provider failing at the start can still fall back."""
-    try:
-        first = await anext(chunks)
-    except StopAsyncIteration:
-        raise ProviderError(502, "provider sent an empty stream")
-
-    async def everything():
-        yield first
-        async for chunk in chunks:
-            yield chunk
-    return everything()
-
-
 async def relay(call, chunks, remember):
     """Passes chunks on as they arrive while collecting text and usage for the trace."""
     text, usage, finish_reason, saw_tools = [], None, None, False
@@ -387,6 +400,7 @@ async def relay(call, chunks, remember):
                 yield call.chunk(call.model.name, [{"index": 0, "delta": delta,
                                                     "finish_reason": choice.get("finish_reason")}])
             waiting_since = time.perf_counter()
+        in_background(breaker.record_success(call.model.provider))
         await close()
         if call.usage_in_stream:
             yield call.chunk(call.model.name, [], usage=call.usage)
@@ -395,6 +409,7 @@ async def relay(call, chunks, remember):
         yield "data: [DONE]\n\n"
     except ProviderError as failure:
         # Bytes are already with the caller, so switching provider now would garble the answer. Say so and stop.
+        in_background(breaker.record_failure(call.model.provider))
         await close(502, str(failure))
         yield sse({"error": {"message": "The provider stopped mid-answer. Please retry.", "type": "api_error",
                              "code": "stream_interrupted", "param": None}})

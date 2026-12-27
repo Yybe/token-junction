@@ -1,6 +1,8 @@
 # One public URL in front of all services. With a real hostname Caddy also gets the HTTPS certificate.
 {$SITE_ADDRESS} {
-	request_body {
+	# The gateway limits its own requests, so that callers get an error in OpenAI's format.
+	@others not path /v1/*
+	request_body @others {
 		max_size 5MB
 	}
 	handle /v1/* {

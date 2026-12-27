@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS teams (
     id              serial PRIMARY KEY,
     name            text UNIQUE NOT NULL,
     policy          text NOT NULL DEFAULT 'cheapest' CHECK (policy IN ('cheapest', 'fastest', 'best')),
-    budget_inr      double precision,  -- per calendar month (UTC); NULL = no limit, 0 = blocked
+    budget_inr      double precision,  -- per calendar month (India time); NULL = no limit, 0 = blocked
     budget_tokens   bigint,
     blocked_topics  text[] NOT NULL DEFAULT '{}',
     cache_enabled   boolean NOT NULL DEFAULT true,
@@ -35,9 +35,9 @@ CREATE TABLE IF NOT EXISTS routes (
 CREATE TABLE IF NOT EXISTS cache_entries (
     id         bigserial PRIMARY KEY,
     team_id    int NOT NULL REFERENCES teams ON DELETE CASCADE,
-    scope      text NOT NULL,  -- hash of everything in the request except the last question
+    scope      text NOT NULL,  -- hash of the question's important words and the rest of the request
     question   text NOT NULL,
-    words      text[],         -- its important words, for the cheap first comparison
+    words      text[],         -- its important words, only for people who look at the table
     response   jsonb NOT NULL,
     expires_at timestamptz NOT NULL
 );
@@ -129,8 +129,17 @@ CREATE TABLE IF NOT EXISTS refunds (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Cases the refund agent handed over.
+CREATE TABLE IF NOT EXISTS escalations (
+    id         serial PRIMARY KEY,
+    order_id   text NOT NULL,
+    reason     text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
 ALTER TABLE cache_entries ADD COLUMN IF NOT EXISTS words text[];
-CREATE INDEX IF NOT EXISTS cache_words ON cache_entries (team_id, scope, words);
+CREATE INDEX IF NOT EXISTS cache_scope ON cache_entries (team_id, scope);
+DROP INDEX IF EXISTS cache_words;  -- held the words themselves, and an index entry has room for only 8 KB
 DROP INDEX IF EXISTS cache_lookup;
 ALTER TABLE cache_entries DROP COLUMN IF EXISTS embedding;  -- older versions stored vectors
 

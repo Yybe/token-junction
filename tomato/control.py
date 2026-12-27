@@ -7,10 +7,10 @@ import secrets
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Path as InPath, Request
 from fastapi.responses import JSONResponse
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -19,10 +19,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.exceptions import HTTPException as AnyHTTPException
 
 from . import breaker, config, db, mcp_server, prompts, reports, seed, teams
+from .db import redis
 from .pages import templates
 
 HERE = Path(__file__).parent
 NAME = r"^[\w-]{1,60}$"
+INT = 2**31 - 1  # the largest number an int column in Postgres holds
+Count = Annotated[int, Field(ge=0, le=INT)]
+Rupees = Annotated[float, Field(ge=0, le=1e12)]
+Id = Annotated[int, InPath(ge=1, le=INT)]
 
 
 @asynccontextmanager
@@ -73,9 +78,12 @@ def login(request: Request, given: HTTPBasicCredentials = Depends(HTTPBasic())):
 ADMIN = [Depends(login)]
 
 
-async def may_change_team(id: int, user=Depends(login), db=Depends(database)):
+async def may_change_team(id: Id, user=Depends(login), db=Depends(database)):
     """The judge password is public, so that login must not be able to break the refund agent or the evals."""
-    if user == "judge" and await db.fetchval("SELECT name FROM teams WHERE id = $1", id) in ("refund-agent", "evals"):
+    name = await db.fetchval("SELECT name FROM teams WHERE id = $1", id)
+    if name is None:
+        raise HTTPException(404, "no such team")
+    if user == "judge" and name in ("refund-agent", "evals"):
         raise HTTPException(403, "the judge login cannot change this team, please create your own")
 
 
@@ -90,6 +98,7 @@ def page(request, name, **data):
 @app.head("/healthz")  # uptime monitors ask with HEAD
 @app.get("/healthz")
 async def healthz():
+    await redis.ping()  # on the free host Redis lives in our container, so a restart brings it back
     return {"ok": True}
 
 
@@ -101,8 +110,9 @@ def known_model(name):
     return name or None
 
 
-class Experiments(BaseModel):
-    """An A/B test sends ab_percent of the traffic to ab_model. A shadow test copies shadow_percent to shadow_model."""
+class Settings(BaseModel):
+    """What the graders' hook and the Teams page have in common. An A/B test sends ab_percent of the traffic to ab_model. A shadow test copies shadow_percent to shadow_model."""
+    blocked_topics: list[str] = []
     ab_model: str | None = None
     ab_percent: int = Field(0, ge=0, le=100)
     shadow_model: str | None = None
@@ -110,12 +120,16 @@ class Experiments(BaseModel):
 
     _known = field_validator("ab_model", "shadow_model")(known_model)
 
+    @field_validator("blocked_topics")
+    @classmethod
+    def no_blanks(cls, topics):
+        return [topic.strip() for topic in topics if topic.strip()]
 
-class EvalTeam(Experiments):
-    rpm: int = Field(600, ge=0)
+
+class EvalTeam(Settings):
+    rpm: Count = 600
     # The hook is public, so a team without an explicit budget still gets a cap that protects our provider credit.
-    budget_inr: float = Field(100, ge=0)
-    blocked_topics: list[str] = []
+    budget_inr: Rupees = 100
     label: Literal["eval", "visitor"] = "eval"  # "visitor" marks people trying the home page, not automated tests
 
     @model_validator(mode="before")
@@ -225,21 +239,20 @@ async def shadow_page(request: Request, hours: int = Depends(last_hours), team: 
 # --- Teams, keys, budgets, policies ---------------------------------------------------------------
 
 class NewKey(BaseModel):
-    rpm: int = Field(60, ge=0)
+    rpm: Count = 60
 
 
 class NewTeam(NewKey):
     name: str = Field(min_length=1, max_length=60)
 
 
-class TeamSettings(Experiments):
+class TeamSettings(Settings):
     policy: Literal[config.POLICIES]
-    budget_inr: float | None = Field(None, ge=0)  # None = no limit
-    budget_tokens: int | None = Field(None, ge=0)
-    blocked_topics: list[str] = []
+    budget_inr: Rupees | None = None  # None = no limit
+    budget_tokens: int | None = Field(None, ge=0, le=10**15)
     cache_enabled: bool = True
     cache_threshold: float = Field(0.85, ge=0, le=1)
-    cache_ttl_s: int = Field(3600, ge=0)
+    cache_ttl_s: Count = 3600
 
 
 class Route(BaseModel):
@@ -276,13 +289,14 @@ async def create_team(team: NewTeam, db=Depends(database)):
 
 
 @app.post("/api/teams/{id}", dependencies=[Depends(may_change_team)])
-async def update_team(id: int, settings: TeamSettings, db=Depends(database)):
-    await save_team(db, id, settings.model_dump())
+async def update_team(id: Id, settings: TeamSettings, db=Depends(database)):
+    """Changes only the fields that were sent. A new policy must not silently remove the budget."""
+    await save_team(db, id, settings.model_dump(exclude_unset=True))
     return {"ok": True}
 
 
 @app.post("/api/teams/{id}/routes", dependencies=[Depends(may_change_team)])
-async def set_route(id: int, route: Route, db=Depends(database)):
+async def set_route(id: Id, route: Route, db=Depends(database)):
     await db.execute("DELETE FROM routes WHERE team_id = $1 AND name = $2", id, route.name.strip())
     if route.policy:
         await db.execute("INSERT INTO routes VALUES ($1, $2, $3)", id, route.name.strip(), route.policy)
@@ -290,13 +304,16 @@ async def set_route(id: int, route: Route, db=Depends(database)):
 
 
 @app.post("/api/teams/{id}/keys", dependencies=[Depends(may_change_team)])
-async def add_key(id: int, key: NewKey, db=Depends(database)):
+async def add_key(id: Id, key: NewKey, db=Depends(database)):
     return {"api_key": await teams.create_key(db, id, key.rpm)}
 
 
 @app.post("/api/keys/{id}/revoke")
-async def revoke_key(id: int, user=Depends(login), db=Depends(database)):
-    await may_change_team(await db.fetchval("SELECT team_id FROM api_keys WHERE id = $1", id), user, db)
+async def revoke_key(id: Id, user=Depends(login), db=Depends(database)):
+    team_id = await db.fetchval("SELECT team_id FROM api_keys WHERE id = $1", id)
+    if team_id is None:
+        raise HTTPException(404, "no such key")
+    await may_change_team(team_id, user, db)
     await db.execute("UPDATE api_keys SET revoked = true WHERE id = $1", id)
     return {"ok": True}
 
@@ -309,7 +326,7 @@ class NewPrompt(BaseModel):
 
 
 class Promotion(BaseModel):
-    version: int
+    version: Count
 
 
 @app.get("/api/prompts")
@@ -344,7 +361,7 @@ async def promote_prompt(name: str, promotion: Promotion, db=Depends(database)):
 
 class NewEval(BaseModel):
     prompt_name: str
-    versions: list[int] = Field(min_length=1, max_length=4)
+    versions: list[Count] = Field(min_length=1, max_length=4)
     models: list[str] = Field(min_length=1, max_length=4)
     dataset: str
 
@@ -371,12 +388,12 @@ async def start_eval(run: NewEval, db=Depends(database)):
         await prompts.load(db, run.prompt_name, version)
     # The table is the job queue: eval_worker.py picks up rows with status 'queued'.
     id = await db.fetchval("INSERT INTO eval_runs (prompt_name, versions, models, dataset) VALUES ($1, $2, $3, $4) "
-                           "RETURNING id", run.prompt_name, sorted(set(run.versions)), run.models, run.dataset)
+                           "RETURNING id", run.prompt_name, sorted(set(run.versions)), list(dict.fromkeys(run.models)), run.dataset)
     return {"id": id, "status": "queued"}
 
 
 @app.get("/api/evals/{id}")
-async def api_eval(id: int, db=Depends(database)):
+async def api_eval(id: Id, db=Depends(database)):
     if report := await reports.eval_report(db, id):
         return report
     raise HTTPException(404)

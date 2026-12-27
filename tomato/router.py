@@ -9,39 +9,35 @@ from .db import redis
 from .providers import ProviderError
 from .tracing import in_background
 
-# One retry per model. A stalled call usually works at once when sent again (we see this with Gemini),
-# so the first try gives up early. The second is patient, for answers that really take long.
+# How long to wait for the first piece of an answer. One retry per model: a stalled call usually works at once when sent again (we see this with Gemini),
+# so the first try gives up early. The second is patient, for models that really start late.
 PATIENCE_S = (8, 20)
 BACKOFF_S = 0.2
 DEFAULT_COOLDOWN_S = 10
+LATENCY_MEMORY_S = 600
 SMALL_ANSWER = 200  # below this many tokens, a model that thinks first may have none left for the answer
 
 
 async def candidates(requested, policy, max_tokens=None):
     """All models, best choice first. A model asked for by name goes first, the rest are its fallbacks."""
-    measured = await redis.hgetall("latency_ms") if policy == "fastest" else {}
+    measured = {}
+    if policy == "fastest" and MODELS:
+        times = await redis.mget([f"latency:{name}" for name in MODELS])
+        measured = {name: float(ms) for name, ms in zip(MODELS, times) if ms}
     rank = {"cheapest": lambda m: m.usd_in + m.usd_out, "best": lambda m: -m.quality,
-            # Measured latency, or the catalog's guess for models without traffic yet.
-            "fastest": lambda m: float(measured.get(m.name, m.typical_ms))}[policy]
+            # Measured time to the first piece, or the catalog's guess for models without recent traffic.
+            "fastest": lambda m: measured.get(m.name, m.typical_ms)}[policy]
     small = bool(max_tokens) and max_tokens < SMALL_ANSWER
     return sorted(MODELS.values(), key=lambda m: (m.name != requested, small and m.thinks, rank(m)))
 
 
-async def within(seconds, work):
-    """The HTTP timeout only notices silence. OpenRouter sends keep-alive bytes while it waits, so a call that hangs
-    there never looks silent. This limits the whole wait for an answer, or for the first piece of a stream."""
-    try:
-        async with asyncio.timeout(seconds):
-            return await work
-    except TimeoutError:
-        raise ProviderError(504, "provider timed out")
-
-
-async def note_success(scope, model, ms):
-    await breaker.record_success(scope)
-    # Moving average: one slow call nudges the ranking, it does not flip it.
-    old = await redis.hget("latency_ms", model.name)
-    await redis.hset("latency_ms", model.name, ms if old is None else 0.8 * float(old) + 0.2 * ms)
+async def note_success(scope, model, ms, whole):
+    if whole:  # a stream can still die, so gateway.relay() reports how it ended
+        await breaker.record_success(scope)
+    # Moving average: one slow call nudges the ranking, it does not flip it. It is forgotten when a model gets no
+    # traffic for a while. Otherwise one bad hour would keep the model at the end of the list for good.
+    old = await redis.get(f"latency:{model.name}")
+    await redis.set(f"latency:{model.name}", ms if old is None else 0.8 * float(old) + 0.2 * ms, ex=LATENCY_MEMORY_S)
 
 
 async def call(models, send, team_id, chaos_provider, attempts):
@@ -84,7 +80,7 @@ async def call(models, send, team_id, chaos_provider, attempts):
                 try:
                     if chaos:
                         raise ProviderError(503, "chaos: simulated outage")
-                    result = await within(patience, send(model, patience))
+                    result = await send(model, patience)
                 except ProviderError as error:
                     last_error = error
                     note(model, status=error.status, error=str(error)[:200],
@@ -105,6 +101,7 @@ async def call(models, send, team_id, chaos_provider, attempts):
                 else:
                     ms = (time.perf_counter() - started) * 1000
                     note(model, status=200, ms=round(ms))
-                    in_background(note_success(scope, model, ms))
+                    whole = isinstance(result, dict)  # otherwise it is a stream that has only started
+                    in_background(note_success(scope, model, result.pop("first_ms", ms) if whole else ms, whole))
                     return model, result
     raise last_error

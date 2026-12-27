@@ -14,6 +14,9 @@
 <section><div class="head"><h2>Mock orders</h2><button class="quiet" id="reset">Undo all mock refunds</button></div>
 <table class="list"><thead><tr><th>Order</th><th>Item</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody id="orders">
 {% for o in orders %}<tr><td>{{ o.id }}</td><td>{{ o.item }}</td><td class="num">₹{{ o.amount_inr }}</td><td>{% if o.status == "delivered" %}delivered {{ ["today", "yesterday"][o.delivered_days_ago] or o.delivered_days_ago ~ " days ago" }}{% else %}in transit{% endif %}<span class="ok" data-order="{{ o.id }}">{{ ", refunded" if o.refunded }}</span></td><td class="num"><button class="quiet" data-message="My order {{ o.id }} arrived cold. I want a refund.">Ask about it</button></td></tr>{% endfor %}</tbody></table></section>
+{% if tickets %}<section id="tickets"><h2>Waiting for a human</h2>
+<table class="list"><thead><tr><th>Ticket</th><th>Order</th><th>Reason the agent gave</th></tr></thead><tbody>
+{% for t in tickets %}<tr><td>HUMAN-{{ t.id }}</td><td>{{ t.order_id }}</td><td>{{ t.reason }}</td></tr>{% endfor %}</tbody></table></section>{% endif %}
 <script>
 const ask = $("ask"), steps = $("steps"), reply = $("reply"), button = ask.querySelector(".go");
 document.addEventListener("click", ({target}) => {

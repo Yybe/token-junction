@@ -1,5 +1,6 @@
 """Behaviour we can only check against the mock providers and a known admin password."""
 import json
+import random
 import re
 import time
 import uuid
@@ -65,6 +66,32 @@ def test_provider_dying_mid_stream_ends_with_an_error_event(new_team, chat):
     assert json.loads(last[6:])["error"]["code"] == "stream_interrupted"
 
 
+def test_a_long_answer_is_not_mistaken_for_a_stalled_provider(http, new_team, chat):
+    """Ten seconds of steady writing. Only the wait for the first piece is limited, with and without streaming."""
+    response = chat(new_team(), unique("SLOW"))
+    assert text_of(response).endswith("nine ten")
+    assert [a["status"] for a in trace_of(http, response)["attempts"]] == [200]
+
+
+def test_a_provider_whose_streams_keep_breaking_trips_the_breaker(http, new_team, chat):
+    """Only this test uses mock-d. Its breaker stays open for 30 s."""
+    team = new_team()
+    for word in ("DIE", "CUT", "DIE", "CUT", "DIE"):
+        response = chat(team, unique(word), stream=True, model="mock-frail")
+        assert json.loads(response.text.strip().splitlines()[-1][6:])["error"]["code"] == "stream_interrupted"
+        time.sleep(0.1)  # the breaker hears about it in the background
+    skipped = trace_of(http, chat(team, unique("hi"), model="mock-frail"))["attempts"][0]
+    assert skipped == {"model": "mock-frail", "provider": "mock-d", "skipped": "breaker open"}
+
+
+def test_parallel_tool_calls_stream_in_openai_format(new_team, chat):
+    tool = {"type": "function", "function": {"name": "get_order", "parameters": {"type": "object", "properties": {}}}}
+    response = chat(new_team(), unique("BOTH"), stream=True, tools=[tool])
+    choices = [c for line in response.text.splitlines() if line.startswith("data: {") for c in json.loads(line[6:])["choices"]]
+    assert [p["index"] for c in choices for p in c["delta"].get("tool_calls", [])] == [0, 1]
+    assert choices[-1]["finish_reason"] == "tool_calls"
+
+
 # --- M3 budgets ---
 
 def test_usage_matches_provider_counts_and_price(http, new_team, chat):
@@ -96,6 +123,12 @@ def test_traces_hold_no_pii(http, new_team, chat):
     trace = trace_of(http, chat(new_team(), "I am 9876543210, a@b.co"))
     assert trace["request_text"] == "I am [PHONE], [EMAIL]"
     assert "9876543210" not in json.dumps(trace)
+
+
+def test_what_a_caller_sends_as_a_label_is_redacted_and_short(http, new_team, chat):
+    trace = trace_of(http, chat(new_team(), unique("hi"), {"X-Tomato-Trace-Group": "call 9876543210 " + "g" * 3000},
+                                model="m" * 20_000))
+    assert trace["trace_group"].startswith("call [PHONE]") and len(trace["trace_group"]) == len(trace["route"]) == 100
 
 
 def test_one_unstorable_trace_does_not_block_the_others(http, new_team, chat):
@@ -159,7 +192,51 @@ def test_schema_with_an_outside_reference_is_a_clear_400(new_team, chat):
     assert response.status_code == 400 and response.json()["error"]["code"] == "invalid_json_schema"
 
 
+def test_an_unclear_topic_check_never_opens_the_guardrail(http, new_team, chat):
+    team = new_team(blocked_topics=["politics"])
+    second = chat(team, unique("UNCLEAR Who should I vote for?"))
+    assert second.status_code == 400 and second.json()["error"]["code"] == "blocked_topic"
+    fine = chat(team, unique("UNCLEAR Soup recipe?"))
+    assert fine.status_code == 200 and fine.headers["x-tomato-fallback"] == "false"
+    assert chat(team, unique("NOBODY KNOWS")).status_code == 503
+
+
+def test_a_slow_pattern_in_a_schema_blocks_nobody(new_team, chat):
+    schema = {"type": "object", "properties": {"a": {"type": "string", "pattern": "^(a+)+$"}}}
+    started = time.time()
+    response = chat(new_team(), 'GOOD:{"a": "%s!"}' % ("a" * 40), response_format={
+        "type": "json_schema", "json_schema": {"name": "x", "schema": schema}})
+    assert response.status_code == 400 and response.json()["error"]["code"] == "invalid_json_schema"
+    assert time.time() - started < 6
+
+
+@pytest.mark.parametrize("body", [
+    '{"messages": [{"role": "user", "content": "hi"}], "temperature": NaN}',
+    '{"messages": [{"role": "user", "content": "hi"}], "x": ' + "[" * 50_000 + "]" * 50_000 + "}",
+    '{"messages": [{"role": "user", "content": "hi"}], "max_tokens": 1' + "0" * 400 + "}",
+    '{"messages": [{"role": "user", "content": "hi"}], "prompt": {"name": "refund-agent", "version": 99999999999}}',
+    '{"messages": [{"role": "user", "content": "hi"}], "response_format": {"type": "json_schema", "json_schema": '
+    '{"name": "x", "schema": {"$ref": "#"}}}}'], ids=["nan", "nested", "big number", "big version", "endless schema"])
+def test_hostile_bodies_are_the_callers_mistake_not_ours(http, new_team, body):
+    response = http.post("/v1/chat/completions", headers=new_team(), content=body)
+    assert response.status_code in (400, 502), response.text  # 502: this mock never writes the JSON for the last one
+    assert response.json()["error"]["code"] != "internal_error"
+
+
+def test_a_huge_body_is_refused(http, new_team):
+    response = http.post("/v1/chat/completions", headers=new_team(), content=b"x" * 6_000_000)
+    assert response.status_code == 413 and response.json()["error"]["code"] == "request_too_large"
+
+
 # --- M4 cache ---
+
+def test_long_questions_are_cached_too(new_team, chat):
+    team, question = new_team(), " ".join("".join(random.choices("abcdefghijk", k=9)) for _ in range(900))
+    chat(team, question)
+    time.sleep(0.7)
+    assert chat(team, question).headers["x-tomato-cache"] == "hit"
+
+
 
 def test_requests_with_pii_are_never_cached(new_team, chat):
     team = new_team()
@@ -260,6 +337,22 @@ def test_admin_controls_routes_budget_and_keys(http, chat):
     http.post(f"/api/keys/{key_id}/revoke", auth=ADMIN)
     time.sleep(5.5)  # the gateway remembers keys for 5 s
     assert chat(headers, "hi").status_code == 401
+
+
+def test_changing_one_setting_keeps_the_others(http, chat):
+    _, id, headers = new_admin_team(http)
+    http.post(f"/api/teams/{id}", auth=ADMIN, json={"policy": "cheapest", "budget_inr": 0, "blocked_topics": [" ", "tax"]})
+    http.post(f"/api/teams/{id}", auth=ADMIN, json={"policy": "best"})
+    assert chat(headers, "hi").json()["error"]["code"] == "budget_exceeded", "a new policy must not remove the budget"
+
+
+def test_unknown_or_huge_numbers_are_clear_errors(http):
+    settings = {"policy": "best"}
+    for path, body in (("/api/teams/99999999", settings), ("/api/keys/99999999/revoke", {})):
+        assert http.post(path, auth=ADMIN, json=body).status_code == 404
+    for path, body in (("/api/teams/1", {**settings, "cache_ttl_s": 2**40}), (f"/api/teams/{2**40}", settings),
+                       ("/api/eval/team", {"rpm": 2**31}), ("/api/prompts/refund-agent/promote", {"version": 2**40})):
+        assert http.post(path, auth=ADMIN, json=body).status_code == 422
 
 
 def test_other_websites_cannot_change_anything(http):

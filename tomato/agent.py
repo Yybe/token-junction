@@ -7,6 +7,7 @@ import json
 import uuid
 from contextlib import asynccontextmanager
 
+import asyncpg
 import openai
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -62,7 +63,9 @@ async def issue_refund(db, order_id, reason):
 
 async def escalate_to_human(db, order_id, reason):
     """Hand the case to a human support agent."""
-    return {"escalated": True, "ticket": f"HUMAN-{order_id.strip().upper()}"}
+    id = await db.fetchval("INSERT INTO escalations (order_id, reason) VALUES ($1, $2) RETURNING id",
+                           order_id.strip().upper()[:40], reason[:500])
+    return {"escalated": True, "ticket": f"HUMAN-{id}"}
 
 
 TOOLS = {"get_order": get_order, "issue_refund": issue_refund, "escalate_to_human": escalate_to_human}
@@ -79,7 +82,7 @@ def describe(function):
 async def use_tool(db, call):
     try:
         return await TOOLS[call.function.name](db, **json.loads(call.function.arguments))
-    except (KeyError, TypeError, ValueError, AttributeError) as error:
+    except (KeyError, TypeError, ValueError, AttributeError, asyncpg.DataError) as error:
         return {"error": f"bad tool call: {error}"}  # the model sees this and can correct itself
 
 
@@ -111,14 +114,15 @@ async def run_agent(question: Question, request: Request):
             result = await use_tool(request.app.state.db, call)
             steps.append({"tool": call.function.name, "arguments": call.function.arguments, "result": result})
             messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)})
+    await escalate_to_human(request.app.state.db, "unknown", f"The agent did not finish run {run_id}")
     return {"run_id": run_id, "reply": "I could not finish this. A human will take over.", "steps": steps,
             "traces": f"/traces?group={run_id}"}
 
 
 @app.post("/agent/reset")
 async def reset(request: Request):
-    """Forgets all mock refunds, so the demo can be played again."""
-    await request.app.state.db.execute("DELETE FROM refunds")
+    """Forgets all mock refunds and tickets, so the demo can be played again."""
+    await request.app.state.db.execute("DELETE FROM refunds; DELETE FROM escalations")
     return {"ok": True}
 
 
@@ -126,4 +130,5 @@ async def reset(request: Request):
 async def page(request: Request):
     orders = await request.app.state.db.fetch("SELECT o.*, r.order_id IS NOT NULL AS refunded FROM orders o "
                                               "LEFT JOIN refunds r ON r.order_id = o.id ORDER BY o.id")
-    return templates.TemplateResponse(request, "agent.html", {"orders": orders})
+    tickets = await request.app.state.db.fetch("SELECT * FROM escalations ORDER BY id DESC LIMIT 10")
+    return templates.TemplateResponse(request, "agent.html", {"orders": orders, "tickets": tickets})

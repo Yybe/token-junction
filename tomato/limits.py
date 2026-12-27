@@ -1,7 +1,7 @@
 """Requests per minute and monthly budgets. Both are Lua scripts, because "check then add"
 must be one atomic step: two requests arriving together must not both see the last free slot."""
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .db import redis
 
@@ -22,7 +22,7 @@ return {1, 0}
 # A request runs if spent + reserved + its own estimated cost fits in the budget. "reserved" is the estimated cost of
 # requests still running, so 100 parallel requests cannot all slip in under a nearly used-up budget.
 # The very first request always runs (unless the budget is 0): its estimate alone must not lock a small team out.
-RESERVE = redis and redis.register_script("""
+RESERVE_LUA = """
 if redis.call('EXISTS', KEYS[1]) == 0 then return 'unknown' end
 for i, field in ipairs({'inr', 'tokens'}) do
   local limit, estimate = tonumber(ARGV[i]), tonumber(ARGV[i + 2])  -- limit is nil when the team has none
@@ -35,7 +35,23 @@ redis.call('HINCRBYFLOAT', KEYS[2], 'inr', ARGV[3])
 redis.call('HINCRBYFLOAT', KEYS[2], 'tokens', ARGV[4])
 redis.call('EXPIRE', KEYS[2], 300)
 return 'ok'
-""")
+"""
+RESERVE = redis and redis.register_script(RESERVE_LUA)
+
+
+# Replaces the estimate with the real numbers. If Redis lost the spend, it stays lost here: the next request rebuilds
+# it from the traces, and a counter that starts with this one request would stop that. The reservations expire after 5 minutes. If this one is gone already,
+# taking it off again would leave a negative rest, and the team could overspend by that much.
+SETTLE_LUA = """
+for i, field in ipairs({'inr', 'tokens'}) do
+  if redis.call('EXISTS', KEYS[1]) == 1 then redis.call('HINCRBYFLOAT', KEYS[1], field, ARGV[i]) end
+  if redis.call('HEXISTS', KEYS[2], field) == 1 then
+    redis.call('HINCRBYFLOAT', KEYS[2], field, -tonumber(ARGV[i + 2]))
+  end
+end
+"""
+SETTLE = redis and redis.register_script(SETTLE_LUA)
+INDIA = timezone(timedelta(hours=5, minutes=30))
 
 
 async def take_request_slot(key_id, rpm, request_id):
@@ -61,7 +77,8 @@ async def take_model_quota(model):
 
 
 def month_start():
-    return datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    """Budgets start again at midnight in India, where the teams are."""
+    return datetime.now(INDIA).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
 def budget_keys(team_id):
@@ -89,10 +106,4 @@ async def reserve(db, team, est_inr, est_tokens):
 
 async def settle(team_id, est_inr, est_tokens, inr, tokens):
     """Replaces the estimate with what the provider really counted."""
-    spent, reserved = budget_keys(team_id)
-    async with redis.pipeline() as pipe:
-        pipe.hincrbyfloat(spent, "inr", inr)
-        pipe.hincrbyfloat(spent, "tokens", tokens)
-        pipe.hincrbyfloat(reserved, "inr", -est_inr)
-        pipe.hincrbyfloat(reserved, "tokens", -est_tokens)
-        await pipe.execute()
+    await SETTLE(keys=budget_keys(team_id), args=[inr, tokens, est_inr, est_tokens])

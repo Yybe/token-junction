@@ -16,7 +16,11 @@ HEADERS = {"Authorization": f"Bearer {config.EVALS_API_KEY}", "X-Tomato-No-Fallb
 
 def is_correct(output, expected, labels):
     """Right if the answer names the expected label and no other one from the dataset."""
-    named = {label for label in labels if re.search(rf"\b{re.escape(label)}\b", output, re.IGNORECASE)}
+    named = set()
+    for label in sorted(labels, key=len, reverse=True):  # "no refund" first, or it would count as "refund" too
+        output, found = re.subn(rf"(?<!\w){re.escape(label)}(?!\w)", " ", output, flags=re.IGNORECASE)
+        if found:
+            named.add(label)
     return named == {expected}
 
 

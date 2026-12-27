@@ -4,6 +4,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+INT = 2**31 - 1  # the largest number an int column in Postgres holds
+
+
 class Loose(BaseModel):
     model_config = ConfigDict(extra="allow")  # unknown fields are fine, clients send many
 
@@ -34,7 +37,7 @@ class ResponseFormat(Loose):
 
 class PromptRef(Loose):
     name: str
-    version: int | None = None
+    version: int | None = Field(None, ge=1, le=INT)
     variables: dict = {}
 
 
@@ -49,7 +52,7 @@ class ChatRequest(Loose):
     stream_options: StreamOptions | None = None
     tools: list[dict] | None = None
     response_format: ResponseFormat | None = None
-    max_tokens: int | None = Field(None, ge=1)
-    max_completion_tokens: int | None = Field(None, ge=1)
+    max_tokens: int | None = Field(None, ge=1, le=INT)
+    max_completion_tokens: int | None = Field(None, ge=1, le=INT)
     n: Literal[1] | None = None
     prompt: PromptRef | None = None  # our extension: a prompt from the registry

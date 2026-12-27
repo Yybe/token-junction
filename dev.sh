@@ -9,7 +9,7 @@ case "$command" in
   e2e)     npx playwright test "$@" ;;
   load)    $C exec mock-provider python -m tests.loadtest ;;
   real-up) docker build -q --target app -t tomato-app . && docker compose -p tomato up -d --no-build --wait ;;
-  real)    REAL=1 "$PY" -m pytest tests/test_real.py -n 2 "$@" ;;
+  real)    REAL=1 BASE_URL="${BASE_URL:-http://localhost}" "$PY" -m pytest tests/test_real.py -n 2 "$@" ;;
   down)    $C down -v ;;
   *)       $C "$command" "$@" ;;
 esac

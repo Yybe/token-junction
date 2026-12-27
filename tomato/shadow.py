@@ -35,11 +35,11 @@ async def run(db, trace, body, model):
         try:
             if not await limits.take_model_quota(model):
                 raise ProviderError(429, "free quota used")
-            response = await providers.complete(model, {**body, "stream": False}, PATIENCE_S)
+            response = await providers.complete(model, body, PATIENCE_S)
             ms = (time.perf_counter() - started) * 1000
-            message, usage = response["choices"][0]["message"], response.get("usage") or {}
+            message = response["choices"][0]["message"]
             text = guardrails.redact(message.get("content") or str(message.get("tool_calls") or ""))[:2000]
-            prompt, completion = usage.get("prompt_tokens") or 0, usage.get("completion_tokens") or 0
+            prompt, completion = providers.count_tokens(response["usage"] or {})
             cost, tokens = model.cost_inr(prompt, completion), prompt + completion
         except ProviderError as failure:
             status, error = failure.status, str(failure)[:300]

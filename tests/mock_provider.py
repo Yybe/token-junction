@@ -3,7 +3,11 @@
 Special words in the last user message change the behaviour:
   LONGSTREAM streams 100 words, 15 ms apart, like a real model writing a paragraph
   STALL      the first call with this text hangs for 12 s, a repeat answers at once (Gemini does this)
+  SLOW       a healthy but long answer: ten words, one second apart
   DIE        the stream breaks after two chunks
+  CUT        the stream just ends after two chunks, without a finish reason
+  BOTH       two tool calls, streamed the way Gemini does it: no index, and "stop" as the finish reason
+  UNCLEAR    as a topic judge, mock-cheap says nothing; NOBODY KNOWS: every judge says nothing
   GOOD:{..}  in JSON mode, first answer is broken; the repair call gets the JSON after GOOD:
 Model names do too: mock-limited always returns 429, mock-broken always returns 500.
 """
@@ -35,6 +39,8 @@ def answer(body):
         user = " ".join(p.get("text", "") for p in user)
 
     if "topic classifier" in system:
+        if "NOBODY KNOWS" in user or ("UNCLEAR" in user and body["model"] == "mock-cheap"):
+            return "", None
         return ("yes" if "vote" in user.lower() else "no"), None
     if body.get("tools") and last["role"] == "user":
         order = re.search(r"TOM-\d+", user)
@@ -43,7 +49,7 @@ def answer(body):
             "function": {"name": body["tools"][0]["function"]["name"],
                          "arguments": json.dumps({"order_id": order.group() if order else "TOM-1"})},
         }
-        return None, [call]
+        return None, [call, {**call, "id": "call_2"}] if "BOTH" in user else [call]
     if body.get("response_format"):
         everything = " ".join(str(m["content"]) for m in messages)
         good = re.search(r"GOOD:(\{.*?\})", everything)
@@ -51,6 +57,8 @@ def answer(body):
     if "refund decisions" in system:
         # Lets the eval test see a difference between prompt versions.
         return ("deny" if "7 days" in system else "approve"), None
+    if "SLOW" in user:
+        return "one two three four five six seven eight nine ten", None
     if "LONGSTREAM" in user:
         return " ".join(["word"] * 100), None
     return f"You said: {user}", None
@@ -91,13 +99,21 @@ async def chat(provider: str, request: Request):
             return "data: " + json.dumps({**base, "object": "chat.completion.chunk", "choices": [choice]}) + "\n\n"
 
         if tool_calls:
+            if len(tool_calls) > 1:
+                for call in tool_calls:
+                    yield event({"role": "assistant", "tool_calls": [call]})
+                yield event({}, "stop")
+                yield "data: [DONE]\n\n"
+                return
             yield event({"role": "assistant", "tool_calls": [{"index": 0, **tool_calls[0]}]})
         else:
             for n, word in enumerate(content.split(" ")):
                 if n == 2 and "DIE" in content:
                     raise RuntimeError("provider died mid-stream")
-                yield event({"role": "assistant", "content": word + " "})
-                await asyncio.sleep(0.015)
+                if n == 2 and "CUT" in content:
+                    return
+                yield event({"role": "assistant", "content": " " * (n > 0) + word})
+                await asyncio.sleep(1 if "SLOW" in text else 0.015)
         yield event({}, finish)
         yield "data: " + json.dumps({**base, "object": "chat.completion.chunk", "choices": [], "usage": usage}) + "\n\n"
         yield "data: [DONE]\n\n"

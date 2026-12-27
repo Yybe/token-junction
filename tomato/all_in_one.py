@@ -22,6 +22,20 @@ async def lifespan(_):
 
 
 services = FastAPI(lifespan=lifespan)
+MAX_BODY_BYTES = 5_000_000
+
+
+def limited(receive):
+    """A body that is too large ends as if the caller had hung up, before it fills our memory. The gateway checks its
+    own requests, because it answers with a proper error."""
+    size = 0
+
+    async def receive_some():
+        nonlocal size
+        message = await receive()
+        size += len(message.get("body", b""))
+        return message if size <= MAX_BODY_BYTES else {"type": "http.disconnect"}
+    return receive_some
 
 
 async def app(scope, receive, send):
@@ -31,7 +45,7 @@ async def app(scope, receive, send):
     elif path.startswith("/v1/"):
         service = gateway.app
     elif path == "/agent" or path.startswith("/agent/"):
-        service = agent.app
+        service, receive = agent.app, limited(receive)
     else:
-        service = control.app
+        service, receive = control.app, limited(receive)
     await service(scope, receive, send)
