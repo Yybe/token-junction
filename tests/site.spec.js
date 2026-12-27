@@ -37,6 +37,15 @@ test("home: a request reaches a provider", async ({page}) => {
   await expect(page.locator("#route .verdict")).toContainText("answered on the first try");
 });
 
+test("home: the route shown on arrival has a track for every provider", async ({page, request}) => {
+  const {providers} = await (await request.get("/api/eval/providers")).json();
+  await request.post("/agent/run", {data: {message: "Where is TOM-1001?"}});  // test teams are not shown on arrival
+  await expect(async () => {
+    await page.goto("/");
+    await expect(page.locator("#route .ends li")).toHaveCount(providers.length, {timeout: 500});
+  }).toPass({timeout: 10_000});
+});
+
 test("home: the same question twice comes from the cache", async ({page}) => {
   await page.goto("/");
   await page.getByLabel("Your message").fill(unique("why do trains whistle"));

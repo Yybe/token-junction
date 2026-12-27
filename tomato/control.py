@@ -148,7 +148,8 @@ async def eval_providers():
 @app.get("/")
 async def home(request: Request, db=Depends(database)):
     cheapest = min(config.MODELS.values(), key=lambda m: m.usd_in + m.usd_out, default=None)
-    return page(request, "home.html", hooks=config.EVAL_HOOKS, first=cheapest and cheapest.provider,
+    return page(request, "home.html", hooks=config.EVAL_HOOKS, providers=list(config.PROVIDERS),
+                first=cheapest and cheapest.provider,
                 latest=next(iter(await reports.traces(db, limit=1, hide_tests=True)), None),
                 proofs=await reports.proofs(db, 168))
 
