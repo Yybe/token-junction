@@ -24,7 +24,7 @@ async def candidates(requested, policy, max_tokens=None):
             # Measured latency, or the catalog's guess for models without traffic yet.
             "fastest": lambda m: float(measured.get(m.name, m.typical_ms))}[policy]
     small = bool(max_tokens) and max_tokens < SMALL_ANSWER
-    return sorted(MODELS.values(), key=lambda m: (m.name != requested, m.backup, small and m.thinks, rank(m)))
+    return sorted(MODELS.values(), key=lambda m: (m.name != requested, small and m.thinks, rank(m)))
 
 
 async def within(seconds, work):

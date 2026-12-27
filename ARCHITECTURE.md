@@ -51,6 +51,7 @@ The rest is small: `providers.py` (HTTP to the LLM providers), `prompts.py`, `te
    removed, so the provider, the cache and the traces only ever see the clean text.
 5. **Blocked topics.** First the word itself, later a small LLM call, because "who should I vote for" never says "politics".
    Both read all user messages and the prompt variables, so the question cannot hide in an earlier message.
+   Models marked `judges_topics=False` in `config.py` never do the LLM check, because they get it wrong too often.
 6. **Cache**, then **provider** with retry and fallback.
 
 ### Where does the hot path end?
@@ -73,7 +74,6 @@ One breaker per provider, stored in Redis so all gateway processes agree.
 - **A provider that hangs** gets 8 s, then 20 s on a second try. After that the other provider is next, and the hanging
   one's other models are only the last resort. The clock covers the whole wait, because OpenRouter sends keep-alive bytes
   that would hide a hang from an ordinary HTTP timeout.
-- **Backup models** (OpenRouter) come after all others under every policy, because 50 free calls per day would be gone in minutes.
 
 ### How does the cache avoid wrong answers?
 

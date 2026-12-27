@@ -214,6 +214,7 @@ async def handle(call, body):
     if not models:  # no provider key is configured
         raise ProviderError(503, "no LLM provider is configured")
     choose_ab_arm(call, models)
+    judges = [m for m in models if m.judges_topics]
     if call.pinned:
         models = models[:1]
     prompt_guess, output_guess = len(json.dumps(body["messages"])) // 4, call.max_tokens or 256
@@ -254,7 +255,7 @@ async def handle(call, body):
 
     # 6. Blocked topics, the expensive half: "who should I vote for" is politics without saying so.
     if user_text:
-        verdict = await complete(call, models, guardrails.topic_check_request(user_text, topics))
+        verdict = await complete(call, judges, guardrails.topic_check_request(user_text, topics))
         for attempt in call.attempts:
             attempt["purpose"] = "topic check"
         if "yes" in (verdict["choices"][0]["message"]["content"] or "").lower():

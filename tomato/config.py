@@ -39,7 +39,7 @@ class Model:
     # Our own caps, at or below the provider's free tier. We stop calling before the provider would have to.
     per_minute: int = 10
     per_day: int = 95
-    backup: bool = False  # only after all other models, unless a caller asks for it by name
+    judges_topics: bool = True  # good enough to decide whether a message is about a blocked topic
 
     def cost_inr(self, prompt_tokens, completion_tokens):
         usd = (prompt_tokens * self.usd_in + completion_tokens * self.usd_out) / 1_000_000
@@ -54,7 +54,7 @@ if MOCK:
     _models = [
         Model("mock-cheap", "mock-a", 0.1, 0.2, 1, 300, thinks=True, **_many),
         Model("mock-fast", "mock-b", 0.5, 1.0, 2, 50, **_many),
-        Model("mock-best", "mock-b", 5.0, 10.0, 9, 500, **_many),
+        Model("mock-best", "mock-b", 5.0, 10.0, 9, 500, judges_topics=False, **_many),
         Model("mock-tiny", "mock-c", 80, 80, 0, 9000, per_day=2),
         Model("mock-limited", "mock-c", 90, 90, 0, 9000, **_many),  # always 429
         Model("mock-broken", "mock-c", 99, 99, 0, 9999, **_many),   # always 500
@@ -70,9 +70,10 @@ else:
     # Groq publishes its free limits: 10 per minute and 100 per day per model. Google shows them only in AI Studio,
     # so the Gemini caps are cautious guesses. If they are too high, Gemini answers 429 and we fall back.
     _gemini = {"extra": {"reasoning_effort": "minimal"}, "per_minute": 12, "per_day": 400}
-    # OpenRouter allows 50 free calls per day for the whole account, not per model, so its models share that and only
-    # step in when Groq and Gemini cannot answer. Prices are those of the same models without ":free".
-    _openrouter = {"per_minute": 10, "per_day": 24, "backup": True}
+    # OpenRouter allows 20 free calls per minute and 50 per day for the whole account, not per model, so its two models
+    # share that. Prices are those of the same models without ":free". Both missed 3 of 4 political questions when we
+    # tried them as topic judges, so they only write answers.
+    _openrouter = {"extra": {"reasoning": {"enabled": False}}, "per_minute": 10, "per_day": 24, "judges_topics": False}
     _models = [
         Model("openai/gpt-oss-20b", "groq", 0.17, 0.36, 4, 500, {"reasoning_effort": "low"}, thinks=True),
         Model("openai/gpt-oss-120b", "groq", 0.33, 0.71, 8, 600, {"reasoning_effort": "low"}, thinks=True),
@@ -81,10 +82,8 @@ else:
         Model("gemini-3.5-flash-lite", "gemini", 0.30, 2.50, 6, 2000, **_gemini),
         # Spare capacity: its own free quota, so Gemini can still answer when the two models above are used up.
         Model("gemini-3-flash-preview", "gemini", 0.50, 3.00, 8, 1000, **_gemini),
-        Model("nvidia/nemotron-3.5-super-vl:free", "openrouter", 0.15, 0.47, 6, 800,
-              {"reasoning": {"enabled": False}}, **_openrouter),
-        Model("prime-intellect/intellect-4:free", "openrouter", 0.10, 0.40, 7, 2000,
-              {"reasoning": {"effort": "low"}}, thinks=True, **_openrouter),  # refuses to turn thinking off
+        Model("nvidia/nemotron-3.5-lightning:free", "openrouter", 0.025, 0.10, 3, 700, **_openrouter),
+        Model("nvidia/nemotron-3.5-super-vl:free", "openrouter", 0.15, 0.47, 6, 900, **_openrouter),
     ]
 
 # A provider without a key does not exist as far as routing is concerned.

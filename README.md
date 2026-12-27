@@ -44,8 +44,8 @@ The judge login is public on purpose. It can do everything except break the demo
 | Bonus | MCP server, A/B routing, Hindi digits in redaction | done | `/mcp`, `/shadow`, `/` |
 
 It runs on free tiers, so it is a demo and not production ready: Groq allows 100 requests per day per model.
-OpenRouter is a third, optional provider. Its free tier allows only 50 calls per day in total, so its two models are backups:
-they answer when Groq and Gemini cannot, or when a caller names them.
+OpenRouter is a third, optional provider with two models that compete with the others under every policy. Its free tier allows
+only 50 calls per day in total. After that, requests go to Groq and Gemini.
 
 ## Setup
 
@@ -98,7 +98,7 @@ On the dashboard it is the total time minus the time spent on providers.
 | Load test, 50 streams at once, fake providers, two runs | 947 requests, 0 errors, overhead p50 5 ms, p95 10 to 13 ms (31 ms in a third run on a busier machine) |
 | Limited to 0.1 CPU and 512 MB like the free host, fake providers | one at a time p95 3 ms; five at once p95 456 ms |
 | Real Groq and Gemini, one container | 34 of 34 contract tests, 10 of 10 real-provider tests, overhead p95 7 ms |
-| Real Groq, Gemini and OpenRouter, local stack, 27 Dec | 14 of 14 real-provider tests; with the Groq and Gemini keys broken, OpenRouter answered |
+| Real Groq, Gemini and OpenRouter, local stack, 27 Dec | 15 of 15 real-provider tests; with the Groq and Gemini keys broken, OpenRouter answered |
 | Live link, 26 Dec, real Groq and Gemini | 34 of 34 contract tests; overhead p95 26 ms over 30 requests, 62 ms over a whole day on the dashboard |
 
 Evals on real models (run 2 on the live `/evals` page, 27 Dec, 10 cases per cell, so a direction and not a proof). Version 2 writes the refund rules into
@@ -116,12 +116,15 @@ the prompt, which makes it longer and about twice as expensive.
   as the same.
 - Gemini sometimes stalls. We give up after 8 s and try again, so a few answers take about 10 s. If a provider hangs
   completely, the first request waits up to 28 s before the other provider gets it.
-- The free INTELLECT-4 on OpenRouter is often full: 2 of 8 direct calls got through. A 429 moves on to the next model at once.
+- Nemotron 3.5 Lightning is the cheapest model, so "cheapest" starts with it, but it is a small one. Both Nemotrons missed 3 of 4
+  political questions as topic judges, so the topic check never uses them.
+- We tried three more free OpenRouter models and left them out: INTELLECT-4 (2 of 8 calls got through), Nemotron 3 Ultra
+  (0 of 7) and Perplexity Decider (not a chat model).
 - OpenRouter's free models may log prompts or use them for training. Redaction runs first, but it does not detect names and addresses.
 - The free host has a tenth of a CPU: bursts wait in line, as the table shows.
 - Render sleeps after 15 idle minutes, and waking takes about a minute. UptimeRobot asks `/healthz` every 5 minutes to
   prevent that. A GitHub Action is only the spare, because GitHub runs its schedule every few hours, not every 10 minutes.
-- The free quotas add up to about 66 provider calls a minute. Above that, callers get a clear 503. A team with blocked
+- The free quotas add up to about 86 provider calls a minute. Above that, callers get a clear 503. A team with blocked
   topics uses two calls per request.
 - The topic check reads every user message in the chat, so a chat that once asked about a blocked topic stays blocked.
 - A caller's JSON schema may hold a slow regular expression (`^(a+)+$`), and Python cannot stop one. It can block a process.
@@ -139,6 +142,6 @@ The code, tests and docs were written with Claude Code (Anthropic), directed by 
 | 26 Dec | CodeRabbit | review of that rewrite: 9 findings, all fixed |
 | 26 Dec | Claude Code (Opus 5.6), two agents | critique of every page and a style study, then the current minimal design |
 | 26 Dec | Claude Code (Opus 5.6), one agent | audit of the whole project against the brief, then fixes for its main findings |
-| 27 Dec | Claude Code (Opus 5.6) | OpenRouter as a backup provider |
+| 27 Dec | Claude Code (Opus 5.6) | OpenRouter as a third provider, with a check of five of its free models |
 
 At runtime the platform itself calls Groq, Gemini and OpenRouter, and runs the MiniLM embedding model locally.

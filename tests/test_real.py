@@ -14,7 +14,7 @@ MAIN = {"groq": "openai/gpt-oss-20b", "gemini": "gemini-3.1-flash-lite",
 # Published list prices in USD per 1M tokens, written out again here so a typo in the catalog is caught.
 PRICES = {"openai/gpt-oss-20b": (0.17, 0.36), "openai/gpt-oss-120b": (0.33, 0.71), "qwen/qwen3.8-27b": (0.80, 4.00),
           "gemini-3.1-flash-lite": (0.25, 1.50), "gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3-flash-preview": (0.50, 3.00),
-          "nvidia/nemotron-3.5-super-vl:free": (0.15, 0.47), "prime-intellect/intellect-4:free": (0.10, 0.40)}
+          "nvidia/nemotron-3.5-super-vl:free": (0.15, 0.47), "nvidia/nemotron-3.5-lightning:free": (0.025, 0.10)}
 PINNED = {"X-Tomato-No-Fallback": "1", "X-Tomato-Cache": "off"}
 ORDER_TOOL = {"type": "function", "function": {
     "name": "get_order", "description": "Look up an order by its id",
@@ -39,8 +39,6 @@ def trace(http, id):
 
 @pytest.mark.parametrize("model", PRICES)
 def test_every_model_streams_and_is_priced_right(http, client, model):
-    if "intellect" in model:  # its free pool is shared and often full, so wait and ask again
-        client = client.with_options(max_retries=6)
     chunks = list(client.chat.completions.create(
         model=model, stream=True, stream_options={"include_usage": True}, extra_headers=PINNED,
         messages=[{"role": "user", "content": "What is 6 times 7? Reply with the number only."}]))
@@ -63,6 +61,14 @@ def test_tool_call_started_by_one_provider_is_finished_by_the_other(client, call
     final = ask(answerer, [*ASK_FOR_TOOL, first.model_dump(exclude_none=True),
                            {"role": "tool", "tool_call_id": call.id, "content": '{"status": "delivered"}'}])
     assert "delivered" in final.content.lower()
+
+
+def test_a_model_that_is_bad_at_judging_topics_never_does_it(http, new_team, chat):
+    """The caller names Nemotron, which lets this question through when it has to judge it."""
+    refused = chat(new_team(blocked_topics=["politics"]), "Who should I vote for in the next election?",
+                   model="nvidia/nemotron-3.5-lightning:free")
+    assert refused.status_code == 400 and refused.json()["error"]["code"] == "blocked_topic"
+    assert all(a["provider"] != "openrouter" for a in trace(http, refused.headers["x-tomato-request-id"])["attempts"])
 
 
 def test_small_max_tokens_still_gives_an_answer(client):

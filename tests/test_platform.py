@@ -115,6 +115,13 @@ def test_cache_hit_reports_cache_even_after_a_topic_check(http, new_team, chat):
     assert hit.headers["x-tomato-provider"] == "cache" and hit.headers["x-tomato-model"] == "cache"
 
 
+def test_a_model_that_is_bad_at_judging_topics_only_writes_the_answer(http, new_team, chat):
+    answered = chat(new_team(blocked_topics=["politics"]), unique("Soup recipe?"), model="mock-best")
+    check, answer = trace_of(http, answered)["attempts"]
+    assert check["purpose"] == "topic check" and check["model"] != "mock-best" and answer["model"] == "mock-best"
+    assert answered.headers["x-tomato-fallback"] == "false"
+
+
 def test_schema_is_repaired_once_and_both_calls_are_charged(http, new_team, chat):
     body = {"response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {
         "type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}}}}
